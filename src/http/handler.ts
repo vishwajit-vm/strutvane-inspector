@@ -28,7 +28,7 @@ import { json, problem, problemFrom } from './respond.ts'
  * What the handler needs.
  *
  * @example
- * createInspectorHandler({ settings, store: () => store, gate: () => undefined, environment: 'local', logger })
+ * createInspectorHandler({ settings, store: () => store, gate: () => undefined, environment: 'local', trustedProxies: 0, logger })
  */
 export interface InspectorHandlerOptions {
   readonly settings: Pick<InspectorSettings, 'path' | 'local'>
@@ -36,6 +36,8 @@ export interface InspectorHandlerOptions {
   /** The app's gate, looked up per request (so a gate bound late is used). */
   readonly gate: () => InspectorGate | undefined
   readonly environment: string
+  /** How many proxies the app trusts (TRUST_PROXY); local mode needs 0. */
+  readonly trustedProxies: number
   readonly logger: Logger
 }
 
@@ -78,8 +80,9 @@ export function createInspectorHandler(options: InspectorHandlerOptions): Inspec
       gate: options.gate(),
       local: options.settings.local,
       environment: options.environment,
+      trustedProxies: options.trustedProxies,
+      request,
       context,
-      host: url.hostname,
     })
     if (!allowed) return undefined
     if (request.method !== 'GET' && request.method !== 'HEAD')
