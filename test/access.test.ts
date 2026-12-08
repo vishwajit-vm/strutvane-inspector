@@ -1,0 +1,259 @@
+/**
+ * Activation and access rules: production refusal, loopback detection, local mode, the
+ * permission gate, and fail-closed gates.
+ */
+
+import type { PermissionProvider } from '@strutvane/framework/contracts'
+import fc from 'fast-check'
+import { describe, expect, it } from 'vitest'
+import {
+  admits,
+  FORWARDING_HEADERS,
+  type InspectorAccessContext,
+  isCrossOrigin,
+  isForwarded,
+  isLoopback,
+  isLoopbackHost,
+  permissionGate,
+  trustedProxyCount,
+} from '../src/access.ts'
+import { decideActivation } from '../src/activation.ts'
+import { ACTORS, permissionsFor } from './helpers/app.ts'
+
+describe('decideActivation', () => {
+  it.each([
+    [false, false, 'local', { active: false, reason: 'disabled' }],
+    [false, true, 'production', { active: false, reason: 'disabled' }],
+    [true, false, 'local', { active: true, reason: 'enabled' }],
+    [true, false, 'staging', { active: true, reason: 'enabled' }],
+    [true, false, 'production', { active: false, reason: 'production_refused' }],
+    [true, true, 'production', { active: true, reason: 'production_allowed' }],
+  ])('enabled=%s allowProduction=%s APP_ENV=%s', (enabled, allowProduction, env, expected) => {
+    expect(decideActivation({ enabled, allowProduction }, env)).toEqual(expected)
+  })
+
+  it('refuses production however it is spelled', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.boolean(), { minLength: 10, maxLength: 10 }),
+        fc.constantFrom('', ' ', '\t'),
+        (upper, pad) => {
+          const env = [...'production'].map((c, i) => (upper[i] ? c.toUpperCase() : c)).join('')
+          expect(
+            decideActivation({ enabled: true, allowProduction: false }, `${pad}${env}${pad}`)
+              .active,
+          ).toBe(false)
+        },
+      ),
+    )
+  })
+})
+
+describe('isLoopback / isLoopbackHost', () => {
+  it.each([
+    ['127.0.0.1', true],
+    ['127.255.0.9', true],
+    ['::1', true],
+    ['0:0:0:0:0:0:0:1', true],
+    ['::ffff:127.0.0.1', true],
+    ['10.0.0.1', false],
+    ['::ffff:10.0.0.1', false],
+    ['128.0.0.1', false],
+    ['127.0.0.256', false],
+    ['127.0.0', false],
+    ['localhost', false],
+    ['', false],
+    [undefined, false],
+  ])('isLoopback(%s) = %s', (ip, expected) => {
+    expect(isLoopback(ip)).toBe(expected)
+  })
+
+  it.each([
+    ['localhost', true],
+    ['LOCALHOST.', true],
+    ['app.localhost', true],
+    ['[::1]', true],
+    ['127.0.0.1', true],
+    ['shop.example.com', false],
+    ['localhost.example.com', false],
+  ])('isLoopbackHost(%s) = %s', (host, expected) => {
+    expect(isLoopbackHost(host)).toBe(expected)
+  })
+})
+
+const context = (over: Partial<InspectorAccessContext> = {}): InspectorAccessContext => ({
+  actor: null,
+  ip: '127.0.0.1',
+  permissions: undefined,
+  ...over,
+})
+
+const req = (host = 'localhost', headers: Record<string, string> = {}): Request =>
+  new Request(`http://${host}/_strutvane/inspector/api/entries`, { headers })
+
+describe('admits', () => {
+  const base = {
+    gate: undefined,
+    local: true,
+    environment: 'local',
+    trustedProxies: 0,
+    request: req(),
+  }
+
+  it('local mode needs no gate, local on, APP_ENV=local, no proxies, a loopback client and host', async () => {
+    expect(await admits({ ...base, context: context() })).toBe(true)
+    expect(await admits({ ...base, local: false, context: context() })).toBe(false)
+    expect(await admits({ ...base, environment: 'staging', context: context() })).toBe(false)
+    expect(await admits({ ...base, context: context({ ip: '10.1.1.1' }) })).toBe(false)
+    expect(await admits({ ...base, context: context({ ip: undefined }) })).toBe(false)
+    expect(await admits({ ...base, request: req('shop.example.com'), context: context() })).toBe(
+      false,
+    )
+  })
+
+  it('local mode refuses when the app trusts proxies', async () => {
+    for (const trustedProxies of [1, 2, 32])
+      expect(await admits({ ...base, trustedProxies, context: context() })).toBe(false)
+  })
+
+  it.each(FORWARDING_HEADERS)('local mode refuses a request carrying %s', async (name) => {
+    const request = req('localhost', { [name]: '127.0.0.1' })
+    expect(await admits({ ...base, request, context: context() })).toBe(false)
+  })
+
+  it.each([
+    ['cross-site', false],
+    ['same-site', false],
+    ['CROSS-SITE', false],
+    ['same-origin', true],
+    ['none', true],
+  ])('Sec-Fetch-Site %s → %s, with or without a gate', async (site, expected) => {
+    const request = req('localhost', { 'sec-fetch-site': site })
+    expect(await admits({ ...base, request, context: context() })).toBe(expected)
+    expect(await admits({ ...base, request, gate: () => true, context: context() })).toBe(expected)
+  })
+
+  it('a bound gate replaces local mode, and only `true` admits', async () => {
+    const withGate = { ...base, context: context() }
+    expect(await admits({ ...withGate, gate: () => false })).toBe(false)
+    expect(await admits({ ...withGate, gate: () => 'yes' as unknown as boolean })).toBe(false)
+    expect(await admits({ ...withGate, gate: async () => true })).toBe(true)
+    expect(
+      await admits({
+        ...withGate,
+        gate: () => {
+          throw new Error('broken')
+        },
+      }),
+    ).toBe(false)
+    expect(await admits({ ...withGate, gate: () => Promise.reject(new Error('broken')) })).toBe(
+      false,
+    )
+  })
+})
+
+describe('trustedProxyCount / isForwarded / isCrossOrigin', () => {
+  it.each([
+    [undefined, undefined, 0],
+    [0, '0', 0],
+    [undefined, '', 0],
+    [1, undefined, 1],
+    [undefined, '2', 2],
+    [0, '3', 3],
+    [undefined, 'abc', 1],
+    ['x', undefined, 1],
+    [-1, undefined, 1],
+    [0.5, undefined, 1],
+  ])('trustedProxyCount(%j, %j) = %d', (configured, env, expected) => {
+    expect(trustedProxyCount(configured, env)).toBe(expected)
+  })
+
+  it('reads the forwarding and fetch-metadata headers', () => {
+    expect(isForwarded(req())).toBe(false)
+    expect(isForwarded(req('localhost', { Forwarded: 'for=1.2.3.4' }))).toBe(true)
+    expect(isCrossOrigin(req())).toBe(false)
+    expect(isCrossOrigin(req('localhost', { 'sec-fetch-site': ' same-origin ' }))).toBe(false)
+  })
+})
+
+describe('permissionGate', () => {
+  const permissions = permissionsFor({
+    'ops-1': ['inspector.view'],
+    'ops-2': ['debug.view'],
+    'a-1': ['inspector.view'],
+  })
+
+  it('admits a platform actor granted inspector.view', async () => {
+    expect(await permissionGate()(context({ actor: ACTORS.operator, permissions }))).toBe(true)
+  })
+
+  it('refuses anonymous callers, missing providers, tenant actors and ungranted actors', async () => {
+    const gate = permissionGate()
+    expect(await gate(context({ permissions }))).toBe(false)
+    expect(await gate(context({ actor: ACTORS.operator }))).toBe(false)
+    expect(await gate(context({ actor: ACTORS.tenantAdmin, permissions }))).toBe(false)
+    expect(await gate(context({ actor: ACTORS.other, permissions }))).toBe(false)
+  })
+
+  it('asks for a custom permission when told to', async () => {
+    const gate = permissionGate({ permission: 'debug.view' })
+    expect(await gate(context({ actor: ACTORS.other, permissions }))).toBe(true)
+    expect(await gate(context({ actor: ACTORS.operator, permissions }))).toBe(false)
+  })
+})
+
+describe('permissionGate: exact grants only', () => {
+  /** A provider that allows whatever matches one of the actor's grant patterns (`*`, `a.*`, `*.b`). */
+  const wildcard = (patterns: readonly string[]): PermissionProvider => ({
+    async can(_actor, permission) {
+      const [resource, action] = permission.split('.')
+      const allowed = patterns.some((pattern) => {
+        if (pattern === '*') return true
+        const [r, a] = pattern.split('.')
+        return (r === '*' || r === resource) && (a === '*' || a === action)
+      })
+      return { allowed, reason: allowed ? 'allow:test' : 'default-deny' }
+    },
+    async filterFor() {
+      throw new Error('not used')
+    },
+  })
+
+  it.each([['*'], ['inspector.*'], ['*.view'], ['*.*']])(
+    'refuses the wildcard grant %s',
+    async (pattern) => {
+      const gate = permissionGate()
+      expect(
+        await gate(context({ actor: ACTORS.operator, permissions: wildcard([pattern]) })),
+      ).toBe(false)
+    },
+  )
+
+  it('admits the exact grant', async () => {
+    const gate = permissionGate()
+    expect(
+      await gate(
+        context({
+          actor: ACTORS.operator,
+          permissions: wildcard(['inspector.view', 'posts.view']),
+        }),
+      ),
+    ).toBe(true)
+  })
+})
+
+describe('decideActivation: development environments only', () => {
+  it.each(['local', 'development', 'testing', 'staging', ' Staging '])('runs in %s', (env) => {
+    expect(decideActivation({ enabled: true, allowProduction: false }, env).active).toBe(true)
+  })
+
+  it.each(['production', 'prod', 'live', 'qa-prod', ''])('treats %j like production', (env) => {
+    expect(decideActivation({ enabled: true, allowProduction: false }, env)).toEqual({
+      active: false,
+      reason: 'production_refused',
+    })
+    expect(decideActivation({ enabled: true, allowProduction: true }, env).reason).toBe(
+      'production_allowed',
+    )
+  })
+})
