@@ -1,6 +1,6 @@
 {
   "name": "@strutvane/inspector",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A request inspector for Strutvane apps, like Laravel Telescope: records requests, queries, exceptions, logs, jobs and mail in development and staging, redacted and pruned, behind a deny-by-default gate.",
   "keywords": [
     "strutvane",
