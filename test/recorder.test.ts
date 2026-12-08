@@ -187,3 +187,56 @@ describe('Recorder', () => {
     ).toEqual([])
   })
 })
+
+describe('Recorder: one bad row, bursts and long ids', () => {
+  it('cuts request ids to the column size and statuses to 32', async () => {
+    const { store, recorder } = make()
+    recorder.record({ ...entry(), requestId: 'r'.repeat(128), status: 's'.repeat(80) })
+    await recorder.flush()
+    expect(store.rows[0]?.requestId).toHaveLength(64)
+    expect(store.rows[0]?.status).toHaveLength(32)
+  })
+
+  it('a row the store refuses loses only itself; the rest of the batch is written', async () => {
+    const { store, recorder, logger } = make({ bufferLimit: 50 })
+    const insert = store.insert.bind(store)
+    store.insert = async (rows) => {
+      if (rows.some((row) => row.summary === 'bad'))
+        throw Object.assign(new Error('too long'), { code: '22001' })
+      await insert(rows)
+    }
+    for (const summary of ['a', 'bad', 'b', 'c']) recorder.record(entry(summary))
+    await recorder.flush()
+    expect(store.rows.map((row) => row.summary)).toEqual(['a', 'b', 'c'])
+    expect(
+      logger.entries.find((e) => e.message === 'inspector: write failed')?.fields,
+    ).toMatchObject({ code: '22001', droppedRows: 1 })
+  })
+
+  it('stops retrying row by row when the database itself is failing', async () => {
+    const { store, recorder } = make({ bufferLimit: 50 })
+    let calls = 0
+    store.insert = async () => {
+      calls++
+      throw new Error('no such table')
+    }
+    for (let i = 0; i < 40; i++) recorder.record(entry(String(i)))
+    await recorder.flush()
+    expect(calls).toBe(4) // the batch, then three rows
+  })
+
+  it('prunes early once a burst passes the slack, without pruning on every flush', async () => {
+    const { store, recorder, clock } = make({ bufferLimit: 1_000, maxEntries: 100 })
+    await recorder.flush() // first prune (time)
+    clock.advance(1_000)
+    for (let i = 0; i < 100; i++) recorder.record(entry(String(i)))
+    await recorder.flush()
+    expect(store.prunes).toHaveLength(1) // 100 rows: not past the slack (100)
+    recorder.record(entry('one more'))
+    await recorder.flush()
+    expect(store.prunes).toHaveLength(2) // 101 since the last prune
+    recorder.record(entry('next'))
+    await recorder.flush()
+    expect(store.prunes).toHaveLength(2)
+  })
+})

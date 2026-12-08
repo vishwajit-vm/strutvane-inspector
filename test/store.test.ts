@@ -8,6 +8,7 @@ import { Connection, pgliteDriver, sql, sqliteDriver } from '@strutvane/framewor
 import { describe, expect, it } from 'vitest'
 import type { EntryType } from '../src/entry.ts'
 import {
+  CONTENT_BUDGET,
   DatabaseEntryStore,
   type EntryRow,
   MAX_CONTENT_BYTES,
@@ -124,5 +125,18 @@ describe('serializeContent', () => {
     cyclic['self'] = cyclic
     expect(JSON.parse(serializeContent(cyclic))).toEqual({ unserializable: true })
     expect(JSON.parse(serializeContent({ n: 10n }))).toEqual({ unserializable: true })
+  })
+})
+
+describe('content budgets', () => {
+  it('keeps each type within its budget and under the MySQL TEXT size', () => {
+    expect(MAX_CONTENT_BYTES).toBeLessThan(65_535)
+    for (const [type, budget] of Object.entries(CONTENT_BUDGET)) {
+      const fits = serializeContent({ type, blob: 'x'.repeat(budget - 40) }, budget)
+      expect(JSON.parse(fits)).toHaveProperty('blob')
+      const over = serializeContent({ blob: 'x'.repeat(budget + 1) }, budget)
+      expect(JSON.parse(over)).toMatchObject({ truncated: true })
+    }
+    expect(CONTENT_BUDGET.request).toBeLessThanOrEqual(4_096)
   })
 })

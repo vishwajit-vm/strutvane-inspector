@@ -8,10 +8,12 @@
  *   and never throws; writes happen on a timer (`flushMs`), off the request path.
  * - **Bounded memory.** At most `bufferLimit` entries wait; more are dropped and counted, and the
  *   next flush logs the count once (a request loop can't exhaust the heap).
- * - **Bounded storage.** After a flush, at most every `pruneEveryMs`, rows older than the
- *   retention are deleted, then all but the newest `maxEntries`.
+ * - **Bounded storage.** After a flush, every `pruneEveryMs` or as soon as more than a slack
+ *   (a tenth of `maxEntries`, at least 100) rows arrived, rows older than the retention are
+ *   deleted, then all but the newest `maxEntries`.
  * - **No self-amplification.** Flushes and prunes run inside {@link withoutRecording}; the query
  *   watcher ignores everything that runs there, so the inspector's own SQL is never recorded.
+ * - **A row the database refuses** loses only itself: a failed batch is retried row by row.
  * - **A failing database** (table missing, connection down) loses that batch, logs a warning at
  *   most once a minute (names and codes only, never messages, which can quote data) and keeps
  *   the app running.
@@ -87,6 +89,7 @@ export class Recorder {
   #timer: ReturnType<typeof setInterval> | undefined
   #flushing: Promise<void> | undefined
   #lastPrune = Number.NEGATIVE_INFINITY
+  #sincePrune = 0
   #lastWarn = Number.NEGATIVE_INFINITY
   #stopped = false
 
@@ -119,8 +122,9 @@ export class Recorder {
       this.#buffer.push({
         id: this.#ids(),
         type: entry.type,
-        requestId: entry.requestId ?? null,
-        status: entry.status ?? null,
+        // The column holds 64 characters; the framework accepts longer request ids.
+        requestId: entry.requestId === undefined ? null : entry.requestId.slice(0, 64),
+        status: entry.status === undefined ? null : entry.status.slice(0, 32),
         durationMs:
           entry.durationMs === undefined || !Number.isFinite(entry.durationMs)
             ? null
@@ -176,18 +180,17 @@ export class Recorder {
         bufferLimit: this.#options.bufferLimit,
       })
     }
-    try {
-      // Bounded batches keep one INSERT well under every engine's parameter limit (8 per row).
-      for (let i = 0; i < batch.length; i += 100) {
-        await this.#options.store.insert(batch.slice(i, i + 100))
-      }
-    } catch (error) {
-      this.#warn('write', error)
-      return
+    // Bounded batches keep one INSERT well under every engine's parameter limit (8 per row).
+    for (let i = 0; i < batch.length; i += 100) {
+      this.#sincePrune += await this.#insert(batch.slice(i, i + 100))
     }
     const now = this.#options.now()
-    if (now - this.#lastPrune < this.#options.pruneEveryMs) return
+    // Prune on the clock, and also as soon as enough rows arrived to pass maxEntries by the
+    // slack (a burst can't grow the table far past its bound between two timed prunes).
+    const slack = Math.max(100, Math.ceil(this.#options.maxEntries / 10))
+    if (now - this.#lastPrune < this.#options.pruneEveryMs && this.#sincePrune <= slack) return
     this.#lastPrune = now
+    this.#sincePrune = 0
     try {
       await this.#options.store.prune({
         before: now - this.#options.retentionMs,
@@ -198,7 +201,41 @@ export class Recorder {
     }
   }
 
-  #warn(step: string, error: unknown): void {
+  /**
+   * Insert one batch; returns how many rows were written. When the batch fails, the rows are
+   * retried one by one so a single row the database refuses loses only itself. Three failures
+   * in a row with no success mean the database itself is failing (table missing, connection
+   * down): the rest of the batch is dropped instead of retried row after row.
+   */
+  async #insert(rows: readonly EntryRow[]): Promise<number> {
+    try {
+      await this.#options.store.insert(rows)
+      return rows.length
+    } catch (error) {
+      if (rows.length === 1) {
+        this.#warn('write', error)
+        return 0
+      }
+    }
+    let written = 0
+    let failedInARow = 0
+    let firstError: unknown
+    for (const row of rows) {
+      try {
+        await this.#options.store.insert([row])
+        written++
+        failedInARow = 0
+      } catch (error) {
+        firstError ??= error
+        failedInARow++
+        if (failedInARow >= 3 && written === 0) break
+      }
+    }
+    if (firstError !== undefined) this.#warn('write', firstError, rows.length - written)
+    return written
+  }
+
+  #warn(step: string, error: unknown, droppedRows?: number): void {
     const now = this.#options.now()
     if (now - this.#lastWarn < WARN_EVERY_MS) return
     this.#lastWarn = now
@@ -207,6 +244,7 @@ export class Recorder {
       module: 'inspector',
       error: error instanceof Error ? error.name : typeof error,
       ...(errorCode(error) === undefined ? {} : { code: errorCode(error) }),
+      ...(droppedRows === undefined ? {} : { droppedRows }),
       hint: 'Run node strut migrate (the inspector_entries table) and check the database connection.',
     })
   }

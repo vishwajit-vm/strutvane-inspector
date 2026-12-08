@@ -47,6 +47,8 @@ export interface InspectorSettings {
   /** Open on a loopback socket while `APP_ENV=local` and no gate is bound. Default `true`. */
   readonly local: boolean
   readonly record: RecordSettings
+  /** Record requests no route matched that answered 404 (scans, typos). Default false. */
+  readonly recordUnmatched: boolean
   /** Queries at least this slow (ms) are flagged `slow`. Default 100. */
   readonly slowQueryMs: number
   /** Request path prefixes never recorded (the inspector's own path is always skipped). */
@@ -81,6 +83,7 @@ const DEFAULTS: InspectorSettings = Object.freeze({
     jobs: true,
     notifications: true,
   }),
+  recordUnmatched: false,
   slowQueryMs: 100,
   ignorePaths: Object.freeze([]),
   headers: Object.freeze([]),
@@ -108,6 +111,7 @@ const KNOWN = new Set<string>([
   'path',
   'local',
   'record',
+  'recordUnmatched',
   'ignorePaths',
   'headers',
   'redact',
@@ -153,6 +157,7 @@ export function resolveSettings(raw: unknown): InspectorSettings {
     path,
     local: bool(input, 'local', DEFAULTS.local),
     record: record(input['record']),
+    recordUnmatched: bool(input, 'recordUnmatched', DEFAULTS.recordUnmatched),
     ...ranges,
     ignorePaths: list(input, 'ignorePaths', (v) => PATH.test(v) || v === '/'),
     headers: list(input, 'headers', (v) => HEADER.test(v)),

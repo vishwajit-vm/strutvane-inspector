@@ -11,8 +11,24 @@ import { type Connection, type SqlFragment, sql } from '@strutvane/framework/dat
 import { type Entry, type EntryType, isEntryType } from '../entry.ts'
 import { ENTRIES_TABLE, MAX_SUMMARY } from './tables.ts'
 
-/** Largest `content` stored per entry, in bytes of JSON. */
-export const MAX_CONTENT_BYTES: number = 64 * 1024
+/**
+ * Largest `content` stored per entry, in bytes of JSON: below MySQL's 65,535-byte `TEXT` (the
+ * migration's `t.text()`), whatever the engine.
+ */
+export const MAX_CONTENT_BYTES: number = 60_000
+
+/**
+ * The content budget per entry type, in bytes of JSON. Requests and the other high-volume types
+ * get small budgets, so a flood of them can't fill the table with large rows; exceptions keep room
+ * for a stack.
+ */
+export const CONTENT_BUDGET: Readonly<Record<EntryType, number>> = Object.freeze({
+  request: 4_096,
+  query: 4_096,
+  job: 2_048,
+  notification: 4_096,
+  exception: MAX_CONTENT_BYTES,
+})
 
 /**
  * One row to insert (the recorder assigns `id` and `createdAt`).
@@ -95,7 +111,7 @@ export class DatabaseEntryStore implements EntryStore {
     const values = sql.join(
       rows.map(
         (row) =>
-          sql`(${row['id']}, ${row['type']}, ${row.requestId}, ${row['status']}, ${row.durationMs}, ${cut(row['summary'], MAX_SUMMARY)}, ${serializeContent(row['content'])}, ${row.createdAt})`,
+          sql`(${row['id']}, ${row['type']}, ${row.requestId === null ? null : row.requestId.slice(0, 64)}, ${row['status'] === null ? null : row['status'].slice(0, 32)}, ${row.durationMs}, ${cut(row['summary'], MAX_SUMMARY)}, ${serializeContent(row['content'], CONTENT_BUDGET[row['type']])}, ${row.createdAt})`,
       ),
       ', ',
     )
@@ -153,13 +169,16 @@ export class DatabaseEntryStore implements EntryStore {
 }
 
 /**
- * The stored JSON for `content`: at most {@link MAX_CONTENT_BYTES}; bigger content is replaced by
- * a marker (never cut mid-JSON, which would make the row unreadable).
+ * The stored JSON for `content`: at most `maxBytes` (default {@link MAX_CONTENT_BYTES}); bigger
+ * content is replaced by a marker (never cut mid-JSON, which would make the row unreadable).
  *
  * @example
  * serializeContent({ sql: 'select 1' }) // '{"sql":"select 1"}'
  */
-export function serializeContent(content: Readonly<Record<string, unknown>>): string {
+export function serializeContent(
+  content: Readonly<Record<string, unknown>>,
+  maxBytes: number = MAX_CONTENT_BYTES,
+): string {
   let text: string
   try {
     text = JSON.stringify(content)
@@ -167,7 +186,9 @@ export function serializeContent(content: Readonly<Record<string, unknown>>): st
     return JSON.stringify({ unserializable: true })
   }
   const bytes = Buffer.byteLength(text, 'utf8')
-  return bytes <= MAX_CONTENT_BYTES ? text : JSON.stringify({ truncated: true, bytes })
+  return bytes <= Math.min(maxBytes, MAX_CONTENT_BYTES)
+    ? text
+    : JSON.stringify({ truncated: true, bytes })
 }
 
 function toEntry(row: Readonly<Record<string, unknown>>): Entry {
