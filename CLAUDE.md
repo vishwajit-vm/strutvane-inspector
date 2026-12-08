@@ -21,11 +21,11 @@ A request inspector for Strutvane apps (Laravel Telescope): records requests, qu
 |---|---|
 | `src/settings.ts` | `config/inspector.ts` validation (unknown keys refused) |
 | `src/activation.ts` | Off / on / production refused / production allowed |
-| `src/access.ts` | Deny-by-default access, local mode (loopback socket + loopback host), `permissionGate()` |
+| `src/access.ts` | Deny-by-default access: same-origin only, local mode (APP_ENV=local, no trusted proxies, no forwarding headers, loopback address + host), `permissionGate()` (exact grant) |
 | `src/redact.ts` | Redactor (framework key matcher + free-text patterns, size bounds); same as queue-dashboard's |
 | `src/recorder.ts` | Bounded buffer, batched writes, pruning, `withoutRecording` guard |
 | `src/store/*` | `inspector_entries` DDL and the database store (cursor paging, prune by age and count) |
-| `src/watchers/*` | Entry builders: request, query, exception (+ `inspectorReporter`), job, notification |
+| `src/watchers/*` | Entry builders: request, query, exception (+ `inspectorReporter`), job, notification; `url.ts` masks token-like path segments and reduces URLs to their origin |
 | `src/http/*` | Read-only API handler, strict query parser, RFC 9457 responses |
 | `src/provider.ts` | Service provider: hooks, `onQuery`, `manager.listen`, bus events, tokens |
 | `src/installer.ts`, `src/install/*` | `node strut install:inspector` |
@@ -40,6 +40,8 @@ A request inspector for Strutvane apps (Laravel Telescope): records requests, qu
 - Anything the inspector itself runs (flush, prune, API reads) must be inside `withoutRecording`, or its own SQL gets recorded.
 - The test client's `actor` only works with `APP_ENV=testing`; local-mode tests use `APP_ENV=local` and no actor.
 - Never log database error messages (they can quote data): names and codes only.
+- Never store a concrete request path: use the route template, or `maskPath()` when nothing matched.
+- Content size budgets are per entry type (`CONTENT_BUDGET` in `src/store/store.ts`).
 
 ## Boundaries (non-negotiable)
 

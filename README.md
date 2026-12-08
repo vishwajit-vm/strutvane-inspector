@@ -14,8 +14,9 @@
 ## Safe by default
 
 - **Off** unless `INSPECTOR_ENABLED=true`.
-- **Refuses production:** with `APP_ENV=production` it stays off (and logs a warning) unless `INSPECTOR_ALLOW_PRODUCTION=true` is set as well.
-- **Closed:** nobody can read entries until your app binds a gate, except on your own machine (`APP_ENV=local`, a loopback connection to `localhost`). A caller who isn't allowed gets your app's normal 404.
+- **Refuses production:** it runs only when `APP_ENV` is `local`, `development`, `testing` or `staging`. Anywhere else (`production`, but also `prod`, `live` or a typo) it stays off and logs a warning, unless `INSPECTOR_ALLOW_PRODUCTION=true` is set as well.
+- **Closed:** nobody can read entries until your app binds a gate, except on your own machine: `APP_ENV=local`, a direct loopback connection to `localhost`, no trusted proxies (`TRUST_PROXY` 0) and no forwarding headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Via`). Browser requests from another site are refused in every mode. A caller who isn't allowed gets your app's normal 404.
+- **Keeps paths generic:** requests are stored under their route template (`/reset-password/:token`); for unmatched paths and error messages, segments that look like opaque values are masked, and `Referer` / `Origin` keep only the origin. Hand-written SQL string literals become `?`.
 - **Redacted at record time:** sensitive keys (`password`, `token`, …, plus your `redact` list), secrets in free text (Bearer tokens, URL credentials, JWTs), credential headers (`authorization`, `cookie`, …: never kept), no request or response bodies, no SQL bindings, no client IPs.
 - **Bounded:** entries are kept `retentionHours` (24) and at most `maxEntries` (10,000); memory is bounded too.
 
@@ -57,7 +58,7 @@ import { InspectorGateToken, permissionGate } from '@strutvane/inspector/provide
 app.container.value(InspectorGateToken, permissionGate())
 ```
 
-`permissionGate()` admits a signed-in **platform** user (not a tenant user: entries cross tenants) whom your permission provider (for example `@strutvane/auth`) grants `inspector.view`. Any function `({ actor, ip, permissions }) => boolean | Promise<boolean>` works as a gate; only `true` admits, and a gate that throws denies.
+`permissionGate()` admits a signed-in **platform** user (not a tenant user: entries cross tenants) whom your permission provider (for example `@strutvane/auth`) grants exactly `inspector.view`. Wildcard grants (`*`, `inspector.*`, `*.view`) are not enough: grant the permission by name to the people who should see debug data. Any function `({ actor, ip, permissions }) => boolean | Promise<boolean>` works as a gate; only `true` admits, and a gate that throws denies.
 
 ## The API (read-only)
 
@@ -78,7 +79,8 @@ Errors are RFC 9457 problems (`application/problem+json`) with a stable `code`: 
 | `enabled` | `env INSPECTOR_ENABLED` / `false` | record and serve |
 | `allowProduction` | `env INSPECTOR_ALLOW_PRODUCTION` / `false` | allow `enabled` in production |
 | `path` | `/_strutvane/inspector` | API prefix |
-| `local` | `true` | open on localhost while `APP_ENV=local` and no gate is bound |
+| `local` | `true` | open on localhost while `APP_ENV=local` and no gate is bound (see "Closed" above for the full conditions) |
+| `recordUnmatched` | `false` | also record requests that matched no route and returned 404 (off by default: path scanners would fill the table) |
 | `record` | all `true` | `requests`, `queries`, `exceptions`, `jobs`, `notifications` |
 | `slowQueryMs` | `100` | flag slower queries `slow` |
 | `ignorePaths` | `[]` | path prefixes never recorded |
