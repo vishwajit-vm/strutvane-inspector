@@ -1,0 +1,46 @@
+# CLAUDE.md: Strutvane Inspector (`@strutvane/inspector`)
+
+Project memory for Claude Code in this repository. Keep it short, accurate and current.
+
+## Ecosystem memory (shared by every Strutvane repo)
+
+@.claude/ECOSYSTEM.md
+
+## What this repo is
+
+A request inspector for Strutvane apps (Laravel Telescope): records requests, queries, exceptions, queue jobs and notifications into `inspector_entries` and serves them as a read-only JSON API. An **add-on**: depends only on `@strutvane/framework` (peer + dev, `^0.4.0`) through its public subpaths (`/`, `/core`, `/contracts`, `/database`, `/queue`, `/devkit`), never on another add-on. Design: `RFC.md` (to be ported to the hub).
+
+## Status
+
+- 0.1 in development on `feat/inspector-0.1` (version `0.0.0` + a minor changeset → `0.1.0`). Not on npm. See `NEXT.md` and `RELEASE-READINESS.md`.
+- Not yet a target in strutvane-tooling's `manifest.json`: the synced files were copied verbatim from tooling `origin/main` (see NEXT.md).
+
+## Code map
+
+| Path | What |
+|---|---|
+| `src/settings.ts` | `config/inspector.ts` validation (unknown keys refused) |
+| `src/activation.ts` | Off / on / production refused / production allowed |
+| `src/access.ts` | Deny-by-default access, local mode (loopback socket + loopback host), `permissionGate()` |
+| `src/redact.ts` | Redactor (framework key matcher + free-text patterns, size bounds); same as queue-dashboard's |
+| `src/recorder.ts` | Bounded buffer, batched writes, pruning, `withoutRecording` guard |
+| `src/store/*` | `inspector_entries` DDL and the database store (cursor paging, prune by age and count) |
+| `src/watchers/*` | Entry builders: request, query, exception (+ `inspectorReporter`), job, notification |
+| `src/http/*` | Read-only API handler, strict query parser, RFC 9457 responses |
+| `src/provider.ts` | Service provider: hooks, `onQuery`, `manager.listen`, bus events, tokens |
+| `src/installer.ts`, `src/install/*` | `node strut install:inspector` |
+
+## Commands
+
+- `npm run ci`: Biome → tsc → Vitest with coverage (90/90/85/90) → tsdown. No Docker: SQLite (`node:sqlite`) and PGlite run in process.
+
+## Gotchas
+
+- Redact **before** `recorder.record()`, never on the way out: the table outlives the request.
+- Anything the inspector itself runs (flush, prune, API reads) must be inside `withoutRecording`, or its own SQL gets recorded.
+- The test client's `actor` only works with `APP_ENV=testing`; local-mode tests use `APP_ENV=local` and no actor.
+- Never log database error messages (they can quote data): names and codes only.
+
+## Boundaries (non-negotiable)
+
+- Connections used: hooks (`http.onRequest`, `http.onResponse`), container tokens (`DatabaseConnectionToken`, `QueueManagerToken`, `EventBusToken`, `HooksToken`, `LoggerToken`, `ClockToken`, `PermissionProviderToken`), domain events (`notification.sent`, `notification.failed`), installer, HTTP.
