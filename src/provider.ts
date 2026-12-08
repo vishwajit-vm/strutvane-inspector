@@ -24,8 +24,10 @@
  * ```
  *
  * Failure scenarios:
- * - **Invalid `config/inspector.ts`:** the boot fails naming the setting.
- * - **Enabled in production without the override:** stays off, one warning.
+ * - **Invalid `config/inspector.ts`:** with `enabled: true` the boot fails naming the setting;
+ *   otherwise the inspector stays off and boot logs a warning naming it.
+ * - **Enabled outside local/development/testing/staging without the override:** stays off, one
+ *   warning.
  * - **No database connection:** stays off, one warning (there is nowhere to keep entries).
  * - **Table missing** (migration not run): writes fail and warn at most once a minute; the API
  *   answers `503 inspector_unavailable`.
@@ -53,8 +55,9 @@ import {
   token,
 } from '@strutvane/framework/core'
 import { QueueManagerToken } from '@strutvane/framework/queue'
-import type { InspectorGate } from './access.ts'
+import { type InspectorGate, trustedProxyCount } from './access.ts'
 import { decideActivation } from './activation.ts'
+import { isInspectorError } from './errors.ts'
 import { createInspectorHandler, type InspectorHandler } from './http/handler.ts'
 import { Recorder } from './recorder.ts'
 import { createRedactor, type Redactor } from './redact.ts'
@@ -117,6 +120,7 @@ export class InspectorServiceProvider extends ServiceProvider {
   #recorder: Recorder | undefined
   #handler: InspectorHandler | undefined
   #sink: Parameters<typeof setExceptionSink>[0]
+  #configProblem: string | undefined
   readonly #stops: (() => void)[] = []
 
   /** The recorder this provider started, when the inspector is on. */
@@ -131,20 +135,32 @@ export class InspectorServiceProvider extends ServiceProvider {
 
   override register(app: Application): void {
     const repository = app.configRepository
-    // Checked here so a bad setting stops the boot before anything is recorded or served.
-    this.#settings = resolveSettings(
-      repository.has(CONFIG_KEY) ? repository.get(CONFIG_KEY) : undefined,
-    )
+    const raw: unknown = repository.has(CONFIG_KEY) ? repository.get(CONFIG_KEY) : undefined
+    try {
+      this.#settings = resolveSettings(raw)
+    } catch (error) {
+      // Enabled with a bad config: stop the boot naming the setting. Not enabled: a bad config
+      // must not break an app that doesn't run the inspector; it stays off and boot warns.
+      if (!isInspectorError(error) || explicitlyEnabled(raw)) throw error
+      this.#configProblem = error.message
+      this.#settings = resolveSettings(undefined)
+    }
   }
 
   override boot(app: Application): void {
     const settings = this.#settings ?? resolveSettings(undefined)
     const container = app.container
     const logger = container.make(LoggerToken).child({ module: 'inspector' })
+    if (this.#configProblem !== undefined) {
+      logger.warn('inspector: not started, config/inspector.ts is invalid', {
+        problem: this.#configProblem,
+        hint: 'Fix the setting named in problem; the inspector stays off until then.',
+      })
+    }
     const activation = decideActivation(settings, app.environment)
     if (activation.reason === 'production_refused') {
-      logger.warn('inspector: not started, APP_ENV is production', {
-        hint: 'The inspector records requests and queries; keep it off in production. To run it anyway, set INSPECTOR_ALLOW_PRODUCTION=true as well as INSPECTOR_ENABLED=true.',
+      logger.warn('inspector: not started, APP_ENV is not a development environment', {
+        hint: 'The inspector runs with APP_ENV local, development, testing or staging. To run it anywhere else (production), set INSPECTOR_ALLOW_PRODUCTION=true as well as INSPECTOR_ENABLED=true.',
       })
     }
     if (!activation.active) return
@@ -167,6 +183,15 @@ export class InspectorServiceProvider extends ServiceProvider {
     const clock = container.make(ClockToken)
     const store = new DatabaseEntryStore(() => connection)
     const redactor = createRedactor({ extraKeys: settings.redact })
+    // High-volume entries (requests, queries, jobs, notifications) get tight shape bounds, so a
+    // flood of them stays small; exceptions keep the default bounds for their stacks.
+    const compact = createRedactor({
+      extraKeys: settings.redact,
+      maxString: 256,
+      maxItems: 20,
+      maxDepth: 4,
+      maxChars: 2_000,
+    })
     const recorder = new Recorder({
       store,
       logger,
@@ -187,10 +212,16 @@ export class InspectorServiceProvider extends ServiceProvider {
       gate: () =>
         container.has(InspectorGateToken) ? container.make(InspectorGateToken) : undefined,
       environment: app.environment,
+      trustedProxies: trustedProxyCount(
+        app.configRepository.has('app.trustProxy')
+          ? app.configRepository.get('app.trustProxy')
+          : undefined,
+        app.env('TRUST_PROXY'),
+      ),
       logger,
     })
     this.#handler = handler
-    this.#watchRequests(app, settings, recorder, redactor, handler)
+    this.#watchRequests(app, settings, recorder, compact, handler)
     const safely = guarded(logger)
     if (settings.record.queries) {
       this.#stops.push(
@@ -199,7 +230,7 @@ export class InspectorServiceProvider extends ServiceProvider {
             const entry = queryEntry(event, {
               requestId: currentContext()?.requestId,
               slowMs: settings.slowQueryMs,
-              redactor,
+              redactor: compact,
             })
             if (entry !== undefined) recorder.record(entry)
           }),
@@ -212,7 +243,7 @@ export class InspectorServiceProvider extends ServiceProvider {
         this.#stops.push(
           manager.listen((event) =>
             safely(() => {
-              const entry = jobEntry(event, currentContext()?.requestId)
+              const entry = jobEntry(event, currentContext()?.requestId, compact)
               if (entry !== undefined) recorder.record(entry)
             }),
           ),
@@ -226,7 +257,7 @@ export class InspectorServiceProvider extends ServiceProvider {
           bus.on(type, (event) =>
             safely(() =>
               recorder.record(
-                notificationEntry(type, event.payload, currentContext()?.requestId, redactor),
+                notificationEntry(type, event.payload, currentContext()?.requestId, compact),
               ),
             ),
           ),
@@ -298,6 +329,8 @@ export class InspectorServiceProvider extends ServiceProvider {
           const p = payload as HttpResponseHookPayload
           safely(() => {
             if (ignored(p.request)) return
+            // Requests no route matched that answered 404 (scans, typos) unless asked for.
+            if (!settings.recordUnmatched && p.route === undefined && p.status === 404) return
             const start = started.get(p.request)
             recorder.record(
               requestEntry(
@@ -349,6 +382,15 @@ function guarded(logger: Logger): (fn: () => void) => void {
       })
     }
   }
+}
+
+function explicitlyEnabled(raw: unknown): boolean {
+  return (
+    raw !== null &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>)['enabled'] === true
+  )
 }
 
 function optional<T>(make: () => T): T | undefined {

@@ -14,15 +14,24 @@
  */
 export {
   admits,
+  FORWARDING_HEADERS,
   INSPECTOR_VIEW_PERMISSION,
   type InspectorAccessContext,
   type InspectorGate,
+  isCrossOrigin,
+  isForwarded,
   isLoopback,
   isLoopbackHost,
   type PermissionGateOptions,
   permissionGate,
+  trustedProxyCount,
 } from './access.ts'
-export { type Activation, type ActivationReason, decideActivation } from './activation.ts'
+export {
+  type Activation,
+  type ActivationReason,
+  DEVELOPMENT_ENVIRONMENTS,
+  decideActivation,
+} from './activation.ts'
 export { ENTRY_TYPES, type Entry, type EntryType, isEntryType, type NewEntry } from './entry.ts'
 export {
   InspectorError,
@@ -52,6 +61,7 @@ export {
   resolveSettings,
 } from './settings.ts'
 export {
+  CONTENT_BUDGET,
   DatabaseEntryStore,
   type EntryPage,
   type EntryRow,
@@ -73,7 +83,7 @@ export {
   type NotificationEventType,
   notificationEntry,
 } from './watchers/notification.ts'
-export { MAX_SQL, queryEntry } from './watchers/query.ts'
+export { MAX_SQL, queryEntry, stripLiterals } from './watchers/query.ts'
 export {
   DEFAULT_HEADERS,
   headerAllowList,
@@ -81,3 +91,4 @@ export {
   requestEntry,
   type SeenRequest,
 } from './watchers/request.ts'
+export { isTokenLike, maskPath, maskPathsInText, originOf } from './watchers/url.ts'

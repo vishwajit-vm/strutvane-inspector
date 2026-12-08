@@ -41,7 +41,7 @@ describe('activation', () => {
     const fixture = await inspectorApp({ env: { APP_ENV: 'production' } })
     expect(fixture.app.container.has(InspectorRecorderToken)).toBe(false)
     expect(fixture.logger.messages('warn')).toContain(
-      'inspector: not started, APP_ENV is production',
+      'inspector: not started, APP_ENV is not a development environment',
     )
     await expectSameAsUnknownPath(fixture, API)
   })
@@ -59,8 +59,19 @@ describe('activation', () => {
     await expectSameAsUnknownPath(fixture, API)
   })
 
-  it('fails the boot on an invalid config, naming the setting', async () => {
-    await expect(inspectorApp({ settings: { enabeld: true } })).rejects.toThrow(/enabeld/)
+  it('fails the boot on an invalid config when enabled, naming the setting', async () => {
+    await expect(inspectorApp({ settings: { enabled: true, retentionHours: 0 } })).rejects.toThrow(
+      /retentionHours/,
+    )
+  })
+
+  it('stays off with a warning on an invalid config when not enabled', async () => {
+    const fixture = await inspectorApp({ settings: { enabeld: true } })
+    expect(fixture.app.container.has(InspectorRecorderToken)).toBe(false)
+    const warning = fixture.logger.entries.find(
+      (e) => e.message === 'inspector: not started, config/inspector.ts is invalid',
+    )
+    expect(String(warning?.fields?.['problem'])).toContain('enabeld')
   })
 })
 
@@ -139,6 +150,7 @@ describe('recording', () => {
       settings: {
         enabled: true,
         ignorePaths: ['/posts'],
+        recordUnmatched: true,
         record: { queries: false, notifications: false },
       },
     })
@@ -274,5 +286,38 @@ describe('correlation', () => {
     expect(query?.requestId).toBe(request?.requestId)
     const { data: filtered } = await fixture.entries(`?request_id=${String(request?.requestId)}`)
     expect(filtered.map((e) => e.type).sort()).toEqual(['query', 'request'])
+  })
+})
+
+describe('growth bounds', () => {
+  it('skips requests no route matched (404) unless recordUnmatched is on', async () => {
+    const fixture = await inspectorApp({ routing })
+    await fixture.call('/wp-admin/setup.php')
+    await fixture.call('/posts')
+    await fixture.flush()
+    const { data } = await fixture.entries('?type=request')
+    expect(data.map((e) => e.summary)).toEqual(['GET /posts'])
+  })
+})
+
+describe('local mode behind proxies and other sites', () => {
+  it('stays hidden when TRUST_PROXY is set', async () => {
+    const fixture = await inspectorApp({ env: { TRUST_PROXY: '1' } })
+    await expectSameAsUnknownPath(fixture, API)
+  })
+
+  it.each(['x-forwarded-for', 'forwarded', 'x-forwarded-host', 'x-real-ip', 'via'])(
+    'stays hidden for a request carrying %s',
+    async (name) => {
+      const fixture = await inspectorApp()
+      await expectSameAsUnknownPath(fixture, API, { headers: { [name]: '127.0.0.1' } })
+    },
+  )
+
+  it('stays hidden for a cross-site browser request, and answers same-origin ones', async () => {
+    const fixture = await inspectorApp()
+    await expectSameAsUnknownPath(fixture, API, { headers: { 'sec-fetch-site': 'cross-site' } })
+    const ok = await fixture.call(API, { headers: { 'sec-fetch-site': 'same-origin' } })
+    expect(ok.status).toBe(200)
   })
 })

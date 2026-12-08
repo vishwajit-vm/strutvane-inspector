@@ -7,12 +7,25 @@
 import type { InspectorSettings } from './settings.ts'
 
 /**
+ * The environments the inspector runs in without the production override. Anything else
+ * (`production`, but also `prod`, `live`, a typo) is treated like production: an unknown
+ * environment is more likely a real deployment than a laptop.
+ */
+export const DEVELOPMENT_ENVIRONMENTS: readonly string[] = Object.freeze([
+  'local',
+  'development',
+  'testing',
+  'staging',
+])
+
+/**
  * Why the inspector is on or off.
  *
  * - `disabled`: `INSPECTOR_ENABLED` is not `true`.
- * - `production_refused`: enabled, but `APP_ENV=production` without `INSPECTOR_ALLOW_PRODUCTION`.
- * - `production_allowed`: enabled in production because the override is set (warned at boot).
- * - `enabled`: enabled outside production.
+ * - `production_refused`: enabled, but `APP_ENV` is not one of
+ *   {@link DEVELOPMENT_ENVIRONMENTS} and `INSPECTOR_ALLOW_PRODUCTION` is not set.
+ * - `production_allowed`: enabled there because the override is set (warned at boot).
+ * - `enabled`: enabled in a development environment.
  *
  * @example
  * const reason: ActivationReason = 'production_refused'
@@ -38,7 +51,7 @@ export interface Activation {
  * keys so the mistake is visible.
  *
  * @example
- * decideActivation({ ...settings, enabled: true }, 'production') // { active: false, reason: 'production_refused' }
+ * decideActivation({ enabled: true, allowProduction: false }, 'production') // { active: false, reason: 'production_refused' }
  */
 export function decideActivation(
   settings: Pick<InspectorSettings, 'enabled' | 'allowProduction'>,
@@ -46,7 +59,7 @@ export function decideActivation(
 ): Activation {
   if (!settings.enabled) return { active: false, reason: 'disabled' }
   // Compared case-insensitively and trimmed: `Production` must not slip past the check.
-  if (environment.trim().toLowerCase() === 'production') {
+  if (!DEVELOPMENT_ENVIRONMENTS.includes(environment.trim().toLowerCase())) {
     return settings.allowProduction
       ? { active: true, reason: 'production_allowed' }
       : { active: false, reason: 'production_refused' }
