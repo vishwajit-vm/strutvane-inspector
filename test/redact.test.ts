@@ -130,6 +130,9 @@ describe('createRedactor().value', () => {
         fc.string({ minLength: 6 }).filter((s) => !s.includes('REDACTED')),
         fc.jsonValue(),
         (key, secret, noise) => {
+          // The noise is random JSON: it may hold the secret's text by chance (as a key, e.g.
+          // `{ valueOf: '' }` with the secret 'valueOf'), which is not a leak. Only noise without it.
+          fc.pre(!JSON.stringify(noise).includes(JSON.stringify(secret)))
           const value = { noise, deep: [{ [key]: secret }], [key]: { inner: secret } }
           const out = JSON.stringify(redactor.value(value))
           expect(out).not.toContain(JSON.stringify(secret))
