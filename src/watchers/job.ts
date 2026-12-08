@@ -9,6 +9,7 @@
  */
 import type { QueueEvent } from '@strutvane/framework/queue'
 import type { NewEntry } from '../entry.ts'
+import type { Redactor } from '../redact.ts'
 
 /** The job events recorded, and the status each one is filed under. */
 const STATUS: Readonly<Partial<Record<QueueEvent['type'], string>>> = Object.freeze({
@@ -24,12 +25,20 @@ const STATUS: Readonly<Partial<Record<QueueEvent['type'], string>>> = Object.fre
  * The entry for one queue event, or `undefined` for events that aren't recorded.
  *
  * @example
- * manager.listen((event) => { const entry = jobEntry(event, requestId); if (entry) recorder.record(entry) })
+ * manager.listen((event) => { const entry = jobEntry(event, requestId, redactor); if (entry) recorder.record(entry) })
  */
-export function jobEntry(event: QueueEvent, requestId: string | undefined): NewEntry | undefined {
+export function jobEntry(
+  event: QueueEvent,
+  requestId: string | undefined,
+  redactor: Redactor,
+): NewEntry | undefined {
   const status = STATUS[event.type]
   if (status === undefined) return undefined
-  const name = event.job ?? (event.batchId === undefined ? 'job' : 'batch')
+  // Names, reasons and codes are strings an app or a driver chose: redacted and cut like any text.
+  const text = (value: string | undefined): string | null =>
+    value === undefined ? null : redactor.text(value, 128)
+  const job = text(event.job)
+  const name = job ?? (event.batchId === undefined ? 'job' : 'batch')
   return {
     type: 'job',
     requestId,
@@ -38,16 +47,16 @@ export function jobEntry(event: QueueEvent, requestId: string | undefined): NewE
     summary: `${status} ${name}`.slice(0, 255),
     content: {
       event: event.type,
-      connection: event.connection,
-      queue: event.queue ?? null,
-      job: event.job ?? null,
-      jobId: event.jobId ?? null,
-      batchId: event.batchId ?? null,
+      connection: text(event.connection),
+      queue: text(event.queue),
+      job,
+      jobId: text(event.jobId),
+      batchId: text(event.batchId),
       attempt: event.attempt ?? null,
       durationMs: event.durationMs ?? null,
       delaySeconds: event.delaySeconds ?? null,
-      errorCode: event.errorCode ?? null,
-      reason: event.reason ?? null,
+      errorCode: text(event.errorCode),
+      reason: text(event.reason),
     },
   }
 }

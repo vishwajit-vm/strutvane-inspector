@@ -15,7 +15,8 @@
  * (and returns `undefined`, so the framework's own logging always continues).
  *
  * Kept: class name, code, message and stack through the framework's `serializeError` (which runs
- * the secret patterns) and then the inspector's redactor (the app's keys, size bounds), the route
+ * the secret patterns), token-like path segments masked, and then the inspector's redactor (the
+ * app's keys, size bounds), the route template (or the masked path)
  * and the request id. Request bodies are never read.
  *
  * @module
@@ -24,6 +25,7 @@ import type { ExceptionReporter } from '@strutvane/framework'
 import { serializeError } from '@strutvane/framework/core'
 import type { NewEntry } from '../entry.ts'
 import type { Redactor } from '../redact.ts'
+import { maskPath, maskPathsInText } from './url.ts'
 
 /** What the exception handler tells a reporter about the request (the framework's type). */
 export type ExceptionInfo = Parameters<ExceptionReporter>[1]
@@ -74,18 +76,21 @@ export function exceptionEntry(error: unknown, info: ExceptionInfo, redactor: Re
       ? serializeError(error)
       : { name: typeof error, message: redactor.text(String(error), 500) }
   const name = redactor.text(serialized.name, 128)
-  const message = redactor.text(serialized.message, 2_000)
+  const message = redactor.text(maskPathsInText(serialized.message), 2_000)
   const stack =
     'stack' in serialized && typeof serialized.stack === 'string'
-      ? redactor.text(serialized.stack, 8_000)
+      ? redactor.text(maskPathsInText(serialized.stack), 8_000)
       : null
   const code =
     'code' in serialized && typeof serialized.code === 'string'
       ? redactor.text(serialized.code, 128)
       : null
   const method = info?.request.method.toUpperCase().slice(0, 16)
+  // The route template when matched, else the path with token-like segments masked.
   const path =
-    info === undefined ? undefined : redactor.text(new URL(info.request.url).pathname, 2_000)
+    info === undefined
+      ? undefined
+      : (info.route?.uri ?? redactor.text(maskPath(new URL(info.request.url).pathname), 2_000))
   return {
     type: 'exception',
     requestId: info?.requestId,

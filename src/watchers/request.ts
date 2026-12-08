@@ -2,8 +2,10 @@
  * Requests: what one HTTP request looked like, from the framework's `http.onRequest` and
  * `http.onResponse` hooks.
  *
- * Kept: method, path (never the query string as text), query parameters as a redacted object,
- * allow-listed request headers with redacted values, route template, status, duration, actor id,
+ * Kept: method, the route template (or, for unmatched requests, the path with token-like
+ * segments masked; never the query string as text), query parameters as a redacted object,
+ * allow-listed request headers with redacted values (`Referer` and `Origin` reduced to their
+ * origin), status, duration, actor id,
  * request id. **Not kept:** bodies (reading one in a hook would consume it before the app, and
  * bodies are where personal data lives), client IP addresses (personal data), credential headers
  * (refused even when an app lists them).
@@ -12,6 +14,7 @@
  */
 import type { NewEntry } from '../entry.ts'
 import type { Redactor } from '../redact.ts'
+import { maskPath, originOf } from './url.ts'
 
 /** Request headers kept by default (names, lowercase). */
 export const DEFAULT_HEADERS: readonly string[] = Object.freeze([
@@ -79,7 +82,9 @@ export function requestEntry(
   headers: ReadonlySet<string>,
 ): NewEntry {
   const url = new URL(seen.request.url)
-  const path = redactor.text(url.pathname, 2_000)
+  // The route template when the router matched one; otherwise the path with token-like
+  // segments masked (src/watchers/url.ts). The raw path is never stored.
+  const path = seen.route ?? redactor.text(maskPath(url.pathname), 2_000)
   const query: Record<string, string | string[]> = {}
   for (const key of new Set(url.searchParams.keys())) {
     const all = url.searchParams.getAll(key)
@@ -87,7 +92,14 @@ export function requestEntry(
   }
   const kept: Record<string, string> = {}
   seen.request.headers.forEach((value, name) => {
-    if (headers.has(name)) kept[name] = value
+    if (!headers.has(name)) return
+    if (name === 'referer' || name === 'origin') {
+      // Only the origin: the previous page's path and query can carry the same opaque values.
+      const origin = originOf(value)
+      if (origin !== undefined) kept[name] = origin
+      return
+    }
+    kept[name] = value
   })
   const method = seen.request.method.toUpperCase().slice(0, 16)
   return {
@@ -95,7 +107,7 @@ export function requestEntry(
     requestId: seen.requestId,
     status: String(seen.status),
     durationMs: seen.durationMs,
-    summary: `${method} ${seen.route ?? path}`,
+    summary: `${method} ${path}`,
     content: {
       method,
       path,

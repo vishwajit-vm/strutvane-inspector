@@ -8,13 +8,14 @@ import { createRedactor } from '../src/redact.ts'
 import { exceptionEntry, inspectorReporter, setExceptionSink } from '../src/watchers/exception.ts'
 import { jobEntry } from '../src/watchers/job.ts'
 import { notificationEntry } from '../src/watchers/notification.ts'
-import { MAX_SQL, queryEntry } from '../src/watchers/query.ts'
+import { MAX_SQL, queryEntry, stripLiterals } from '../src/watchers/query.ts'
 import {
   DEFAULT_HEADERS,
   headerAllowList,
   REFUSED_HEADERS,
   requestEntry,
 } from '../src/watchers/request.ts'
+import { isTokenLike, maskPath, maskPathsInText, originOf } from '../src/watchers/url.ts'
 
 const redactor = createRedactor({ extraKeys: ['email'] })
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl'
@@ -59,7 +60,7 @@ describe('requestEntry', () => {
     expect(entry.content['headers']).toEqual({
       'user-agent': 'vitest',
       'x-tenant': 'acme',
-      referer: 'https://u:[REDACTED]@example.com/',
+      referer: 'https://example.com',
     })
     expect(entry.content['query']).toEqual({
       api_key: '[REDACTED]',
@@ -157,22 +158,26 @@ describe('jobEntry', () => {
   }
 
   it('maps job events to statuses with ids and codes only', () => {
-    expect(jobEntry(base, 'r1')).toMatchObject({
+    expect(jobEntry(base, 'r1', redactor)).toMatchObject({
       type: 'job',
       status: 'failed',
       summary: 'failed send-mail',
       requestId: 'r1',
       durationMs: 9,
     })
-    expect(jobEntry({ ...base, type: 'queue.job.queued' }, undefined)?.status).toBe('queued')
+    expect(jobEntry({ ...base, type: 'queue.job.queued' }, undefined, redactor)?.status).toBe(
+      'queued',
+    )
     expect(
       jobEntry(
         { type: 'queue.batch.finished', at: 1, connection: 'database', batchId: 'b1' },
         undefined,
+        redactor,
       ),
     ).toMatchObject({ status: 'batch_finished', summary: 'batch_finished batch' })
     expect(
-      jobEntry({ type: 'queue.job.processed', at: 1, connection: 'sync' }, undefined)?.summary,
+      jobEntry({ type: 'queue.job.processed', at: 1, connection: 'sync' }, undefined, redactor)
+        ?.summary,
     ).toBe('processed job')
   })
 
@@ -182,7 +187,7 @@ describe('jobEntry', () => {
       'queue.worker.idle',
       'queue.job.processing',
     ] as const)
-      expect(jobEntry({ ...base, type }, undefined)).toBeUndefined()
+      expect(jobEntry({ ...base, type }, undefined, redactor)).toBeUndefined()
   })
 })
 
@@ -262,5 +267,140 @@ describe('exceptionEntry and the reporter', () => {
     })
     expect(inspectorReporter('e3', undefined)).toBeUndefined()
     setExceptionSink(undefined)
+  })
+})
+
+describe('opaque values in paths', () => {
+  const TOKEN = 'a3f9c0e17b2d4a6f8e1c0b9a7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e'
+  const resetUrl = `http://localhost/reset-password/${TOKEN}?email=user%40example.com&token=${TOKEN}`
+
+  it('records the route template when one matched', () => {
+    const entry = requestEntry(
+      {
+        request: new Request(resetUrl),
+        status: 200,
+        durationMs: 1,
+        route: '/reset-password/:token',
+        requestId: 'r',
+        actorId: undefined,
+      },
+      redactor,
+      headerAllowList([]),
+    )
+    expect(entry.summary).toBe('GET /reset-password/:token')
+    expect(JSON.stringify(entry)).not.toContain(TOKEN)
+  })
+
+  it('masks token-like segments when no route matched, and keeps only the referer origin', () => {
+    const entry = requestEntry(
+      {
+        request: new Request(resetUrl, {
+          headers: {
+            referer: `https://mail.example.com/open/${TOKEN}?t=${TOKEN}`,
+            origin: 'https://mail.example.com',
+          },
+        }),
+        status: 404,
+        durationMs: 1,
+        route: undefined,
+        requestId: 'r',
+        actorId: undefined,
+      },
+      redactor,
+      headerAllowList(['origin']),
+    )
+    expect(entry.summary).toBe('GET /reset-password/[REDACTED]')
+    expect(entry.content['headers']).toEqual({
+      referer: 'https://mail.example.com',
+      origin: 'https://mail.example.com',
+    })
+    expect(JSON.stringify(entry)).not.toContain(TOKEN)
+    expect(JSON.stringify(entry)).not.toContain('user@example.com')
+  })
+
+  it('drops a referer that is not a URL', () => {
+    const entry = requestEntry(
+      {
+        request: new Request('http://localhost/', { headers: { referer: 'not a url' } }),
+        status: 200,
+        durationMs: 1,
+        route: undefined,
+        requestId: 'r',
+        actorId: undefined,
+      },
+      redactor,
+      headerAllowList([]),
+    )
+    expect(entry.content['headers']).toEqual({})
+  })
+
+  it('masks paths in exception records, their messages and stacks', () => {
+    const error = new Error(`no handler for /reset-password/${TOKEN}`)
+    error.stack = `Error: no handler for /verify/${TOKEN}\n    at handle (/app/src/routes.ts:10:5)`
+    const entry = exceptionEntry(
+      error,
+      { request: new Request(resetUrl), nonce: 'n', requestId: 'r', locale: 'en', wantsJson: true },
+      redactor,
+    )
+    expect(JSON.stringify(entry)).not.toContain(TOKEN)
+    expect(entry.content['path']).toBe('/reset-password/[REDACTED]')
+    expect(String(entry.content['stack'])).toContain('/app/src/routes.ts')
+  })
+
+  it.each([
+    ['3f9a0c1e7b2d4a6f8e1c', true],
+    ['0193b2c4-5d6e-7f80-9a1b-2c3d4e5f6a7b', true],
+    ['x'.repeat(40), true],
+    ['abcdefghijklmnopqrst', false],
+    ['dGhpcyBpcyBhIHRva2Vu1', true],
+    ['profile', false],
+    ['42', false],
+    ['getting-started-guide', false],
+  ])('isTokenLike(%s) = %s', (segment, expected) => {
+    expect(isTokenLike(segment)).toBe(expected)
+  })
+
+  it('maskPath and maskPathsInText keep ordinary paths', () => {
+    expect(maskPath('/settings/profile/42')).toBe('/settings/profile/42')
+    expect(maskPathsInText('see /docs/getting-started-guide now')).toBe(
+      'see /docs/getting-started-guide now',
+    )
+    expect(originOf('mailto:x@y.z')).toBeUndefined()
+  })
+})
+
+describe('job fields and SQL literals', () => {
+  it('redacts and bounds job names, reasons and codes', () => {
+    const entry = jobEntry(
+      {
+        type: 'queue.job.failed',
+        at: 1,
+        connection: 'database',
+        job: 'x'.repeat(500),
+        reason: 'failed: password=hunter2',
+        errorCode: 'Bearer abcdefghijklmnop',
+      },
+      undefined,
+      redactor,
+    )
+    const text = JSON.stringify(entry)
+    expect(text).not.toContain('hunter2')
+    expect(text).not.toContain('abcdefghijklmnop')
+    expect(String(entry?.content['job']).length).toBeLessThan(200)
+  })
+
+  it.each([
+    "CREATE USER app IDENTIFIED BY 's3cret-literal'",
+    "ALTER ROLE app PASSWORD 's3cret-literal'",
+    "SELECT * FROM t WHERE note = 'it''s s3cret-literal'",
+    "SELECT E's3cret-literal', N's3cret-literal'",
+    "SELECT 's3cret-literal",
+  ])('replaces quoted literals in %s', (text) => {
+    const entry = queryEntry(
+      { sql: text, params: [], durationMs: 1 },
+      { requestId: undefined, slowMs: 100, redactor },
+    )
+    expect(JSON.stringify(entry)).not.toContain('s3cret-literal')
+    expect(stripLiterals(text)).toContain('?')
   })
 })

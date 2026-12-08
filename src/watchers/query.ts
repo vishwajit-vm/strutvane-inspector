@@ -1,8 +1,8 @@
 /**
  * Queries: each SQL statement, from the framework's `Connection.onQuery` (Laravel's `DB::listen`).
  *
- * Kept: the SQL text (parameterised by the framework, then pattern-redacted for literals such as
- * `password = 'x'` written by hand, and cut), duration, a `slow` flag, the number of bindings and
+ * Kept: the SQL text (parameterised by the framework; every quoted string literal written by hand
+ * is replaced by `?`, then the text is pattern-redacted and cut), duration, a `slow` flag, the number of bindings and
  * the request id. **Bindings are never kept:** they are user data.
  *
  * @module
@@ -31,7 +31,10 @@ export function queryEntry(
   },
 ): NewEntry | undefined {
   if (event.sql.includes(ENTRIES_TABLE)) return undefined
-  const sqlText = context.redactor.text(event.sql.replace(/\s+/g, ' ').trim(), MAX_SQL)
+  const sqlText = context.redactor.text(
+    stripLiterals(event.sql).replace(/\s+/g, ' ').trim(),
+    MAX_SQL,
+  )
   const slow = event.durationMs >= context.slowMs
   return {
     type: 'query',
@@ -46,4 +49,18 @@ export function queryEntry(
       slow,
     },
   }
+}
+
+/**
+ * Replace every quoted string literal (`'…'`, with `''` escapes; `E'…'` and `N'…'` prefixes
+ * included) by `?`. Literals are data written into SQL by hand (`IDENTIFIED BY '…'`,
+ * `PASSWORD '…'`), and no key name marks them. An unterminated literal hides the rest of the text.
+ *
+ * @example
+ * stripLiterals("SELECT * FROM t WHERE a = 'x''y'") // 'SELECT * FROM t WHERE a = ?'
+ */
+export function stripLiterals(sqlText: string): string {
+  return sqlText
+    .replace(/(?<![A-Za-z0-9_])[EeNn]?'(?:[^']|'')*(?:'|$)/g, '?')
+    .replace(/'(?:[^']|'')*(?:'|$)/g, '?')
 }
