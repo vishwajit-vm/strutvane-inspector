@@ -1,0 +1,360 @@
+/**
+ * `@strutvane/inspector/provider`: wires the inspector into an app. The installer lists
+ * {@link InspectorServiceProvider} in `bootstrap/providers.ts`.
+ *
+ * It connects to the app only through the framework's public seams (integration map):
+ *
+ * - **Hooks** `http.onRequest` (handler `inspector.serve`, after `auth.identity`: notes when the
+ *   request started and who made it, and answers the inspector API for admitted callers) and
+ *   `http.onResponse` (`inspector.requests`: records the request).
+ * - **`DatabaseConnectionToken`**: `onQuery` for queries, and the `inspector_entries` table.
+ * - **`QueueManagerToken`**: `listen` for job events (RFC-0006 §12), when the app has a queue.
+ * - **`EventBusToken`**: the `notification.sent` / `notification.failed` domain events.
+ * - **`PermissionProviderToken`** (when bound) for {@link permissionGate}; **`LoggerToken`**,
+ *   **`ClockToken`**.
+ * - Exceptions arrive through {@link inspectorReporter}, which the app adds in `bootstrap/app.ts`.
+ *
+ * **It stays off** unless `config/inspector.ts` has `enabled: true` (`INSPECTOR_ENABLED=true`),
+ * and **refuses production** without `allowProduction` (see `src/activation.ts`). **Access is
+ * closed** until the app binds a gate (or uses local mode):
+ *
+ * ```ts
+ * import { InspectorGateToken, permissionGate } from '@strutvane/inspector/provider'
+ * app.container.value(InspectorGateToken, permissionGate())
+ * ```
+ *
+ * Failure scenarios:
+ * - **Invalid `config/inspector.ts`:** the boot fails naming the setting.
+ * - **Enabled in production without the override:** stays off, one warning.
+ * - **No database connection:** stays off, one warning (there is nowhere to keep entries).
+ * - **Table missing** (migration not run): writes fail and warn at most once a minute; the API
+ *   answers `503 inspector_unavailable`.
+ * - **A watcher or the gate throws:** the request is unaffected (watchers swallow their errors;
+ *   a failing gate denies).
+ *
+ * @module
+ */
+import { performance } from 'node:perf_hooks'
+import { type Application, DatabaseConnectionToken, ServiceProvider } from '@strutvane/framework'
+import {
+  HTTP_HOOKS,
+  type HttpRequestHookPayload,
+  type HttpResponseHookPayload,
+  type Logger,
+} from '@strutvane/framework/contracts'
+import {
+  ClockToken,
+  currentContext,
+  EventBusToken,
+  HooksToken,
+  LoggerToken,
+  PermissionProviderToken,
+  type Token,
+  token,
+} from '@strutvane/framework/core'
+import { QueueManagerToken } from '@strutvane/framework/queue'
+import type { InspectorGate } from './access.ts'
+import { decideActivation } from './activation.ts'
+import { createInspectorHandler, type InspectorHandler } from './http/handler.ts'
+import { Recorder } from './recorder.ts'
+import { createRedactor, type Redactor } from './redact.ts'
+import { CONFIG_KEY, type InspectorSettings, resolveSettings } from './settings.ts'
+import { DatabaseEntryStore } from './store/store.ts'
+import { exceptionEntry, inspectorReporter, setExceptionSink } from './watchers/exception.ts'
+import { jobEntry } from './watchers/job.ts'
+import { NOTIFICATION_EVENTS, notificationEntry } from './watchers/notification.ts'
+import { queryEntry } from './watchers/query.ts'
+import { headerAllowList, requestEntry } from './watchers/request.ts'
+
+export {
+  INSPECTOR_VIEW_PERMISSION,
+  type InspectorAccessContext,
+  type InspectorGate,
+  type PermissionGateOptions,
+  permissionGate,
+} from './access.ts'
+export { inspectorReporter }
+
+/**
+ * The gate the app grants: bind it in a service provider to decide who may read the inspector.
+ *
+ * @example
+ * app.container.value(InspectorGateToken, permissionGate())
+ */
+export const InspectorGateToken: Token<InspectorGate> = token<InspectorGate>(
+  'strutvane.inspector.gate',
+)
+
+/**
+ * The recorder this process runs (bound at boot when the inspector is on). Tests and scripts call
+ * `flush()` on it to write buffered entries now.
+ *
+ * @example
+ * await app.make(InspectorRecorderToken).flush()
+ */
+export const InspectorRecorderToken: Token<Recorder> = token<Recorder>(
+  'strutvane.inspector.recorder',
+)
+
+/** Name of the `http.onRequest` handler, for other packages' ordering hints. */
+export const HOOK_NAME = 'inspector.serve'
+
+/** What the request hook notes for the response hook. */
+interface Started {
+  readonly at: number
+  readonly actorId: string | undefined
+}
+
+/**
+ * The service provider (see the module docs).
+ *
+ * @example
+ * // bootstrap/providers.ts
+ * const providers: readonly AnyProvider[] = [AppServiceProvider, InspectorServiceProvider]
+ */
+export class InspectorServiceProvider extends ServiceProvider {
+  #settings: InspectorSettings | undefined
+  #recorder: Recorder | undefined
+  #handler: InspectorHandler | undefined
+  #sink: Parameters<typeof setExceptionSink>[0]
+  readonly #stops: (() => void)[] = []
+
+  /** The recorder this provider started, when the inspector is on. */
+  get recorder(): Recorder | undefined {
+    return this.#recorder
+  }
+
+  /** The API handler this provider mounted, when the inspector is on. */
+  get handler(): InspectorHandler | undefined {
+    return this.#handler
+  }
+
+  override register(app: Application): void {
+    const repository = app.configRepository
+    // Checked here so a bad setting stops the boot before anything is recorded or served.
+    this.#settings = resolveSettings(
+      repository.has(CONFIG_KEY) ? repository.get(CONFIG_KEY) : undefined,
+    )
+  }
+
+  override boot(app: Application): void {
+    const settings = this.#settings ?? resolveSettings(undefined)
+    const container = app.container
+    const logger = container.make(LoggerToken).child({ module: 'inspector' })
+    const activation = decideActivation(settings, app.environment)
+    if (activation.reason === 'production_refused') {
+      logger.warn('inspector: not started, APP_ENV is production', {
+        hint: 'The inspector records requests and queries; keep it off in production. To run it anyway, set INSPECTOR_ALLOW_PRODUCTION=true as well as INSPECTOR_ENABLED=true.',
+      })
+    }
+    if (!activation.active) return
+    if (activation.reason === 'production_allowed') {
+      logger.warn('inspector: running in production (INSPECTOR_ALLOW_PRODUCTION=true)', {
+        hint: 'Entries hold redacted request and query data; switch it off when you are done.',
+      })
+    }
+    // A missing binding and a binding whose factory throws (no database configured) both mean
+    // "nowhere to keep entries".
+    const connection = container.has(DatabaseConnectionToken)
+      ? optional(() => container.make(DatabaseConnectionToken))
+      : undefined
+    if (connection === undefined) {
+      logger.warn('inspector: not started, the app has no database connection', {
+        hint: 'Configure a database (config/database.ts) and run node strut migrate.',
+      })
+      return
+    }
+    const clock = container.make(ClockToken)
+    const store = new DatabaseEntryStore(() => connection)
+    const redactor = createRedactor({ extraKeys: settings.redact })
+    const recorder = new Recorder({
+      store,
+      logger,
+      now: () => clock.now(),
+      flushMs: settings.flushMs,
+      bufferLimit: settings.bufferLimit,
+      retentionMs: settings.retentionHours * 3_600_000,
+      maxEntries: settings.maxEntries,
+      pruneEveryMs: settings.pruneEveryMs,
+    })
+    this.#recorder = recorder
+    container.value(InspectorRecorderToken, recorder)
+    recorder.start()
+
+    const handler = createInspectorHandler({
+      settings,
+      store: () => store,
+      gate: () =>
+        container.has(InspectorGateToken) ? container.make(InspectorGateToken) : undefined,
+      environment: app.environment,
+      logger,
+    })
+    this.#handler = handler
+    this.#watchRequests(app, settings, recorder, redactor, handler)
+    const safely = guarded(logger)
+    if (settings.record.queries) {
+      this.#stops.push(
+        connection.onQuery((event) =>
+          safely(() => {
+            const entry = queryEntry(event, {
+              requestId: currentContext()?.requestId,
+              slowMs: settings.slowQueryMs,
+              redactor,
+            })
+            if (entry !== undefined) recorder.record(entry)
+          }),
+        ),
+      )
+    }
+    if (settings.record.jobs) {
+      const manager = optional(() => container.make(QueueManagerToken))
+      if (manager !== undefined) {
+        this.#stops.push(
+          manager.listen((event) =>
+            safely(() => {
+              const entry = jobEntry(event, currentContext()?.requestId)
+              if (entry !== undefined) recorder.record(entry)
+            }),
+          ),
+        )
+      }
+    }
+    if (settings.record.notifications && container.has(EventBusToken)) {
+      const bus = container.make(EventBusToken)
+      for (const type of NOTIFICATION_EVENTS) {
+        this.#stops.push(
+          bus.on(type, (event) =>
+            safely(() =>
+              recorder.record(
+                notificationEntry(type, event.payload, currentContext()?.requestId, redactor),
+              ),
+            ),
+          ),
+        )
+      }
+    }
+    if (settings.record.exceptions) {
+      const sink: Parameters<typeof setExceptionSink>[0] = (error, info) =>
+        recorder.record(exceptionEntry(error, info, redactor))
+      this.#sink = sink
+      setExceptionSink(sink)
+    }
+  }
+
+  #watchRequests(
+    app: Application,
+    settings: InspectorSettings,
+    recorder: Recorder,
+    redactor: Redactor,
+    handler: InspectorHandler,
+  ): void {
+    const container = app.container
+    const hooks = container.make(HooksToken)
+    const started = new WeakMap<Request, Started>()
+    const headers = headerAllowList(settings.headers)
+    const ignored = (request: Request): boolean => {
+      if (handler.matches(request)) return true
+      const path = new URL(request.url).pathname
+      return settings.ignorePaths.some(
+        (prefix) =>
+          path === prefix || path.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`),
+      )
+    }
+    this.#stops.push(
+      hooks.on(
+        HTTP_HOOKS.request,
+        async (payload, control) => {
+          const p = payload as HttpRequestHookPayload
+          if (settings.record.requests && !ignored(p.request))
+            started.set(p.request, { at: performance.now(), actorId: p.actor?.id })
+          if (!handler.matches(p.request)) return undefined
+          // Resolved per request, so a PermissionProvider bound late (or rebound in tests) is used.
+          const permissions = container.has(PermissionProviderToken)
+            ? container.make(PermissionProviderToken)
+            : undefined
+          const response = await handler.serve(p.request, {
+            actor: p.actor,
+            ip: p.clientAddress,
+            permissions,
+          })
+          // Hidden: don't answer and don't stop the chain, so the app's router gives its normal
+          // 404, the same as for any path that doesn't exist.
+          if (response === undefined) return undefined
+          control.stop()
+          const answered: HttpRequestHookPayload = { ...p, response }
+          return answered
+        },
+        // failSoft: a failure here must never fail the app's request; an error before the gate
+        // answered means no answer, so the app's 404 (fail closed).
+        { name: HOOK_NAME, after: ['auth.identity'], failSoft: true },
+      ),
+    )
+    if (!settings.record.requests) return
+    const safely = guarded(container.make(LoggerToken).child({ module: 'inspector' }))
+    this.#stops.push(
+      hooks.on(
+        HTTP_HOOKS.response,
+        (payload) => {
+          const p = payload as HttpResponseHookPayload
+          safely(() => {
+            if (ignored(p.request)) return
+            const start = started.get(p.request)
+            recorder.record(
+              requestEntry(
+                {
+                  request: p.request,
+                  status: p.status,
+                  durationMs: start === undefined ? undefined : performance.now() - start.at,
+                  route: p.route,
+                  requestId: p.requestId,
+                  actorId: start?.actorId,
+                },
+                redactor,
+                headers,
+              ),
+            )
+          })
+          return undefined
+        },
+        { name: 'inspector.requests', failSoft: true },
+      ),
+    )
+  }
+
+  override async shutdown(): Promise<void> {
+    for (const stop of this.#stops.splice(0)) stop()
+    if (this.#sink !== undefined) {
+      // Only detach our own sink: a second app in the same process may have replaced it.
+      setExceptionSink(undefined, this.#sink)
+      this.#sink = undefined
+    }
+    await this.#recorder?.stop()
+  }
+}
+
+export default InspectorServiceProvider
+
+/** Run a watcher body; errors are logged (name only, at most once a minute) and swallowed. */
+function guarded(logger: Logger): (fn: () => void) => void {
+  let last = Number.NEGATIVE_INFINITY
+  return (fn) => {
+    try {
+      fn()
+    } catch (error) {
+      const now = Date.now()
+      if (now - last < 60_000) return
+      last = now
+      logger.warn('inspector: a watcher failed', {
+        error: error instanceof Error ? error.name : typeof error,
+      })
+    }
+  }
+}
+
+function optional<T>(make: () => T): T | undefined {
+  try {
+    return make()
+  } catch {
+    return undefined
+  }
+}
