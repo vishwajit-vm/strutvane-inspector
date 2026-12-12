@@ -355,6 +355,7 @@ export class InspectorServiceProvider extends ServiceProvider {
             actor: p.actor,
             ip: p.clientAddress,
             permissions,
+            signal: p.request.signal,
           })
           // Hidden: don't answer and don't stop the chain, so the app's router gives its normal
           // 404, the same as for any path that doesn't exist.

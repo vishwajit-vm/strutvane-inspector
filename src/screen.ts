@@ -3,12 +3,14 @@
  * draws from the JSON API, registered with the framework's screen registry. The inspector ships
  * no UI code of its own.
  *
- * **Who sees it.** Exactly who the API admits, and nobody else:
+ * **Who sees it.** Never anyone the API would refuse:
  * - `audience: 'platform'`: entries cross tenants (RFC-0012 §6), so an actor acting in a tenant
  *   never gets the screen;
  * - `visible` runs the API's own access rules ({@link InspectorHandler.admitted}: same-origin
- *   only, then the app's gate, else local mode), so the screen shows exactly when the API would
- *   answer. The check gets the framework's 250 ms budget and fails closed;
+ *   only, then the app's gate, else local mode), so the screen is never shown when the API would
+ *   refuse. The check gets the framework's 250 ms budget and its abort signal (passed on to the
+ *   gate), and fails closed: a slow gate hides the screen for that request even if the API would
+ *   have answered;
  * - `guests: true` only while **local mode can apply** (`local` on, `APP_ENV=local`, no trusted
  *   proxies), because local mode admits a loopback visitor without signing in. Everywhere else
  *   guests never see the screen, even if a custom gate would admit them.
@@ -187,6 +189,7 @@ export function inspectorScreenRegistration(options: InspectorScreenOptions): Sc
         actor: context.actor,
         ip: context.clientAddress,
         permissions: options.permissions(),
+        signal: context.signal,
       }),
     screen: inspectorScreen(options.settings),
   }

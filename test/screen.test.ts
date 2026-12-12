@@ -14,6 +14,7 @@ import { DatabaseConnectionToken } from '@strutvane/framework'
 import {
   type Actor,
   MANIFEST_PATH,
+  type PermissionProvider,
   type ResourceManifest,
   type ScreenText,
 } from '@strutvane/framework/contracts'
@@ -373,18 +374,67 @@ describe('guests and local mode', () => {
       permissions: () => permissions,
     })
     const request = new Request('http://localhost/.well-known/strutvane.json')
+    const signal = new AbortController().signal
     const visible = await registration.visible?.({
       actor: ACTORS.operator,
       tenant: undefined,
       request,
       clientAddress: '127.0.0.1',
-      signal: new AbortController().signal,
+      signal,
     })
     expect(visible).toBe(false)
     expect(seen).toEqual([
       'http://localhost/.well-known/strutvane.json',
-      { actor: ACTORS.operator, ip: '127.0.0.1', permissions },
+      { actor: ACTORS.operator, ip: '127.0.0.1', permissions, signal },
     ])
+  })
+})
+
+describe('the gate gets an abort signal', () => {
+  it('in the API (the request signal) and in the screen check (its budget signal)', async () => {
+    const signals: unknown[] = []
+    const fixture = await inspectorApp({
+      env: { APP_ENV: 'testing' },
+      gate: ({ signal }) => {
+        signals.push(signal)
+        return true
+      },
+    })
+    expect((await fixture.call(API, { actor: ACTORS.operator })).status).toBe(200)
+    expect(await screenIds(fixture, { actor: ACTORS.operator })).toEqual(['inspector'])
+    expect(signals).toHaveLength(2)
+    for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('a slow gate hides the screen, and permissionGate skips its probes once aborted', async () => {
+    const calls: string[] = []
+    const slow: PermissionProvider = {
+      can: async (_actor, permission) => {
+        calls.push(permission)
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        return { allowed: true, reason: 'allow:test' }
+      },
+      filterFor: async () => {
+        throw new Error('unused')
+      },
+    }
+    const fixture = await inspectorApp({
+      env: { APP_ENV: 'testing' },
+      gate: permissionGate(),
+      permissions: slow,
+    })
+    expect(await screenIds(fixture, { actor: ACTORS.operator })).toEqual([])
+    // Let the first can() finish after the 250 ms budget: the probes never run.
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(calls).toEqual(['inspector.view'])
+    const aborted = AbortSignal.abort()
+    const direct = await permissionGate()({
+      actor: ACTORS.operator,
+      ip: undefined,
+      permissions: permissionsFor({ 'ops-1': ['inspector.view'] }),
+      signal: aborted,
+    })
+    expect(direct).toBe(false)
   })
 })
 

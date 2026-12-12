@@ -59,8 +59,8 @@ export interface InspectorHandler {
   serve(request: Request, context: InspectorAccessContext): Promise<Response | undefined>
   /**
    * Would {@link serve} admit this caller? The access rules of `src/access.ts` with this app's
-   * gate, mode and proxies. The admin screen's `visible` check uses it, so the screen shows
-   * exactly when the API would answer.
+   * gate, mode and proxies. The admin screen's `visible` check uses it, so the screen is never
+   * shown when the API would refuse.
    */
   admitted(request: Request, context: InspectorAccessContext): Promise<boolean>
 }
