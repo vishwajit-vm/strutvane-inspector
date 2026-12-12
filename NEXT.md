@@ -1,5 +1,14 @@
 # NEXT: `feat/inspector-0.1` (@strutvane/inspector 0.1)
 
+## `fix/0.1.1` (2026-12-12, agent for the account A coordinator): 0.1.1 patch, not merged
+
+From the acceptance run of 2026-12-12 (`packages/_work/_acceptance/ACCEPTANCE-2026-12-12.md`, J-05, J-07, J-11):
+- The migration stub creates `inspector_entries` with `{ internal: true }`, so `migrate` lists it under `internal`, not as an app resource. Test: `test/installer.test.ts` imports the stub as written through the real `migration()` and records `schema.create` (fails on `main` bb7de95). Apps on 0.1.0 keep their already-run migration (README says why).
+- README/CLAUDE.md/TSDoc: `node strut add inspector` (`install:inspector` only from framework 0.5); "not on npm" gone; package descriptions no longer claim logs and mail.
+- Patch changeset `.changeset/inspector-internal-table.md`. Not versioned.
+- Gate *(agent-reported)*: 224 tests passed, coverage 96.63 / 93.31 / 98.47 / 97.49 (stmts / branches / funcs / lines), build OK, in each of 3 consecutive `npm run ci` runs (exit 0).
+- Next: coordinator re-runs the gate, versions 0.1.1, merges the PR.
+
 Last updated 2026-12-08 ~22:45 IST by an agent (account A coordinator's sub-agent). Pushed to `origin/feat/inspector-0.1` by the agent.
 
 ## Done

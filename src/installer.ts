@@ -1,6 +1,6 @@
 /**
- * `@strutvane/inspector/installer`: what `node strut install:inspector` (and
- * `node strut add inspector`) does to an app. Declared in package.json `strutvane.installer`.
+ * `@strutvane/inspector/installer`: what `node strut add inspector` (and, from framework 0.5,
+ * `node strut install:inspector`) does to an app. Declared in package.json `strutvane.installer`.
  *
  * Install:
  * 1. writes `config/inspector.ts` (never overwriting yours);
