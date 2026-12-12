@@ -96,7 +96,7 @@ describe('recording', () => {
     const content = request?.content as Record<string, unknown>
     expect(content['path']).toBe('/posts')
     expect(content['query']).toEqual({ token: '[REDACTED]', page: '2' })
-    expect(content['headers']).toEqual({ 'user-agent': 'vitest' })
+    expect(content['headers']).toEqual({ host: 'localhost', 'user-agent': 'vitest' })
     expect(JSON.stringify(data)).not.toContain('abcdefghijklmnop')
     expect(JSON.stringify(data)).not.toContain('abc123secret')
     const queries = data.filter((e) => e.type === 'query')
@@ -226,6 +226,45 @@ describe('access (attack-style)', () => {
   it('hides the API when the host is public, even from a loopback socket (proxy on the box)', async () => {
     const fixture = await inspectorApp({ env: { APP_URL: 'http://shop.example.com' } })
     await expectSameAsUnknownPath(fixture, API, { host: 'shop.example.com' })
+  })
+
+  it('local mode: a public Host from a loopback peer without forwarding headers is hidden (same-host proxy)', async () => {
+    // The request URL carries the bind address (127.0.0.1:3000), as the framework's server builds
+    // it; only the Host header names the public site.
+    const fixture = await inspectorApp({ env: { APP_URL: 'http://shop.example.com' } })
+    await expectSameAsUnknownPath(fixture, API, { host: 'shop.example.com' })
+    await expectSameAsUnknownPath(fixture, API, { host: 'shop.example.com:443' })
+  })
+
+  it.each(['localhost', 'localhost:3000', '127.0.0.1', '127.0.0.1:3000', '[::1]', '[::1]:3000'])(
+    'local mode: a loopback Host (%s) from a loopback peer is admitted',
+    async (host) => {
+      const fixture = await inspectorApp()
+      expect((await fixture.call(API, { host })).status).toBe(200)
+    },
+  )
+
+  it('local mode: a request without a Host header is hidden', async () => {
+    const fixture = await inspectorApp()
+    const response = await fixture.call(API, { host: null })
+    expect(response.status).not.toBe(200)
+    expect(await response.text()).not.toContain('"data"')
+  })
+
+  it('warns at boot when local mode is on and APP_URL is not a loopback address', async () => {
+    const message = 'inspector: local mode is on, but APP_URL is not a loopback address'
+    const proxied = await inspectorApp({ env: { APP_URL: 'https://shop.example.com' } })
+    expect(proxied.logger.messages('warn')).toContain(message)
+    for (const options of [
+      {},
+      { env: { APP_URL: 'http://127.0.0.1:3000' } },
+      { env: { APP_URL: 'http://[::1]:3000' } },
+      { env: { APP_URL: 'https://shop.example.com', APP_ENV: 'staging' } },
+      { env: { APP_URL: 'https://shop.example.com' }, settings: { enabled: true, local: false } },
+    ]) {
+      const fixture = await inspectorApp(options)
+      expect(fixture.logger.messages('warn')).not.toContain(message)
+    }
   })
 
   it('hides the API outside APP_ENV=local without a gate', async () => {

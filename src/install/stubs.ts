@@ -42,7 +42,7 @@ export default defineConfig((env) => ({
   /** Allow it when APP_ENV=production. Keep this false unless you know why you need it. */
   allowProduction: env.boolean('INSPECTOR_ALLOW_PRODUCTION', false),
   path: '/_strutvane/inspector',
-  /** Open on localhost, without a gate, while APP_ENV=local (never in production). */
+  /** Open on localhost, without a gate, while APP_ENV=local (never in production, never behind a proxy or tunnel). */
   local: true,
   record: { requests: true, queries: true, exceptions: true, jobs: true, notifications: true },
   /** Queries at least this slow (ms) are flagged "slow". */

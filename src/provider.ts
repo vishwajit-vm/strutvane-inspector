@@ -55,7 +55,7 @@ import {
   token,
 } from '@strutvane/framework/core'
 import { QueueManagerToken } from '@strutvane/framework/queue'
-import { type InspectorGate, trustedProxyCount } from './access.ts'
+import { type InspectorGate, isLoopbackHost, trustedProxyCount } from './access.ts'
 import { decideActivation } from './activation.ts'
 import { isInspectorError } from './errors.ts'
 import { createInspectorHandler, type InspectorHandler } from './http/handler.ts'
@@ -180,6 +180,7 @@ export class InspectorServiceProvider extends ServiceProvider {
       })
       return
     }
+    warnIfLocalModeLooksProxied(app, settings, logger)
     const clock = container.make(ClockToken)
     const store = new DatabaseEntryStore(() => connection)
     const redactor = createRedactor({ extraKeys: settings.redact })
@@ -382,6 +383,34 @@ function guarded(logger: Logger): (fn: () => void) => void {
       })
     }
   }
+}
+
+/**
+ * Local mode is for the developer's own machine. When it could apply (`local` on,
+ * `APP_ENV=local`) but `APP_URL` names a host that isn't loopback, the app is probably reached
+ * through a reverse proxy or tunnel: warn once at boot. Access stays decided per request (the
+ * `Host` header must be loopback too), so this is advice, not the guard.
+ */
+function warnIfLocalModeLooksProxied(
+  app: Application,
+  settings: InspectorSettings,
+  logger: Logger,
+): void {
+  if (!settings.local || app.environment.trim().toLowerCase() !== 'local') return
+  const configured: unknown = app.configRepository.has('app.url')
+    ? app.configRepository.get('app.url')
+    : app.env('APP_URL')
+  if (typeof configured !== 'string' || configured.trim() === '') return
+  let host: string | undefined
+  try {
+    host = new URL(configured.trim()).hostname
+  } catch {
+    host = undefined
+  }
+  if (host !== undefined && isLoopbackHost(host)) return
+  logger.warn('inspector: local mode is on, but APP_URL is not a loopback address', {
+    hint: 'Local mode opens the inspector without signing in on your own machine only. Never use it behind a reverse proxy or tunnel: set local: false in config/inspector.ts and bind a gate (permissionGate()).',
+  })
 }
 
 function explicitlyEnabled(raw: unknown): boolean {

@@ -1,5 +1,20 @@
 # NEXT: `feat/inspector-0.1` (@strutvane/inspector 0.1)
 
+## `fix/0.1.2` (2026-12-13, agent for the account A coordinator): 0.1.2 patch, PR open, not merged
+
+From `origin/main` 709b971 (0.1.1); framework 0.4.1 from npm (the lockfile's pin), no tarball.
+- Local mode also requires a loopback `Host` header (`localhost`, `*.localhost`, `127.x.y.z`, `[::1]`, any port);
+  a missing or malformed `Host` denies (`hostHeaderName`, `hasLoopbackHostHeader` in `src/access.ts`). The URL-host
+  check stays.
+- Test harness: request URLs use a fixed bind origin (`BIND_ORIGIN` = `http://127.0.0.1:3000`, as the framework's
+  Node server builds them) and `host` is sent as a real header (`null` = none).
+- Tests: unit (public names, ports, IPv6, garbage, missing Host, gate unaffected, fast-check on `hostHeaderName`);
+  through the app: a public Host + loopback peer + no forwarding headers is hidden (failed before the change), loopback
+  Hosts admitted, missing Host hidden; boot warning when local mode is on and `APP_URL` is not loopback.
+- README: local mode never behind a reverse proxy or tunnel; config stub comment. Patch changeset, versioned to
+  0.1.2 (`changeset version`), lockfile root version bumped (lines 3 and 9).
+- Gate *(agent-reported)*: `npm.cmd run ci` 3 runs in a row, each exit 0: 10 files, 235 passed, coverage 96.46 / 93.26 / 98.5 / 97.4, build OK (logs `packages/_work/_test-logs/inspector-012-gate{1,2,3}.log`). Baseline 0.1.1: 224.
+
 ## `fix/0.1.1` (2026-12-12, agent for the account A coordinator): 0.1.1 patch, not merged
 
 From the acceptance run of 2026-12-12 (`packages/_work/_acceptance/ACCEPTANCE-2026-12-12.md`, J-05, J-07, J-11):

@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest'
 import {
   admits,
   FORWARDING_HEADERS,
+  hasLoopbackHostHeader,
+  hostHeaderName,
   type InspectorAccessContext,
   isCrossOrigin,
   isForwarded,
@@ -18,7 +20,7 @@ import {
   trustedProxyCount,
 } from '../src/access.ts'
 import { decideActivation } from '../src/activation.ts'
-import { ACTORS, permissionsFor } from './helpers/app.ts'
+import { ACTORS, BIND_ORIGIN, permissionsFor } from './helpers/app.ts'
 
 describe('decideActivation', () => {
   it.each([
@@ -88,8 +90,14 @@ const context = (over: Partial<InspectorAccessContext> = {}): InspectorAccessCon
   ...over,
 })
 
-const req = (host = 'localhost', headers: Record<string, string> = {}): Request =>
-  new Request(`http://${host}/_strutvane/inspector/api/entries`, { headers })
+/**
+ * A request as the framework's Node server builds it: the URL from the bind address, the name the
+ * client asked for only in the `Host` header (`null`: no `Host` header).
+ */
+const req = (host: string | null = 'localhost', headers: Record<string, string> = {}): Request =>
+  new Request(`${BIND_ORIGIN}/_strutvane/inspector/api/entries`, {
+    headers: host === null ? headers : { ...headers, host },
+  })
 
 describe('admits', () => {
   const base = {
@@ -108,6 +116,70 @@ describe('admits', () => {
     expect(await admits({ ...base, context: context({ ip: undefined }) })).toBe(false)
     expect(await admits({ ...base, request: req('shop.example.com'), context: context() })).toBe(
       false,
+    )
+  })
+
+  it('local mode checks the Host header, not only the request URL (which the server builds from its bind address)', async () => {
+    // A public Host from a loopback peer without forwarding headers: a reverse proxy or tunnel on
+    // the same machine, or DNS rebinding. The URL host is loopback either way.
+    for (const host of [
+      'shop.example.com',
+      'shop.example.com:443',
+      '203.0.113.9',
+      'localhost.example.com',
+      '[2001:db8::1]:3000',
+    ])
+      expect(await admits({ ...base, request: req(host), context: context() })).toBe(false)
+    for (const host of [
+      'localhost',
+      'localhost:3000',
+      'LOCALHOST',
+      '127.0.0.1',
+      '127.0.0.1:3000',
+      '127.9.8.7',
+      '[::1]',
+      '[::1]:3000',
+      'app.localhost:5173',
+    ])
+      expect(await admits({ ...base, request: req(host), context: context() })).toBe(true)
+    // No Host header, or garbage: denied.
+    for (const host of [
+      null,
+      '',
+      ' ',
+      'user@localhost',
+      'localhost/x',
+      'local host',
+      '[::1',
+      'localhost:abc',
+    ])
+      expect(await admits({ ...base, request: req(host), context: context() })).toBe(false)
+    // With a bound gate the gate decides (the Host rule belongs to local mode only).
+    expect(
+      await admits({
+        ...base,
+        gate: () => true,
+        request: req('shop.example.com'),
+        context: context(),
+      }),
+    ).toBe(true)
+  })
+
+  it('hostHeaderName reads the name without the port, and refuses what is not an authority', () => {
+    expect(hostHeaderName('Localhost:3000')).toBe('localhost')
+    expect(hostHeaderName('[::1]:3000')).toBe('[::1]')
+    expect(hostHeaderName('localhost.')).toBe('localhost')
+    expect(hostHeaderName(null)).toBeUndefined()
+    expect(hostHeaderName('a@b')).toBeUndefined()
+    expect(hostHeaderName('a b')).toBeUndefined()
+    expect(hostHeaderName('x'.repeat(300))).toBeUndefined()
+    expect(hasLoopbackHostHeader(req('localhost'))).toBe(true)
+    expect(hasLoopbackHostHeader(req(null))).toBe(false)
+    fc.assert(
+      fc.property(fc.string({ maxLength: 80 }), (value) => {
+        const name = hostHeaderName(value)
+        if (name !== undefined) expect(name).toMatch(/^[^\s/\\?#@]*$/)
+      }),
     )
   })
 
