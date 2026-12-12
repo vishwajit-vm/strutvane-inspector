@@ -8,6 +8,7 @@
  *
  * @module
  */
+import { inspectorMessage } from './messages.ts'
 
 /**
  * The stable problem codes.
@@ -30,44 +31,36 @@ export interface InspectorProblem {
   readonly hint: string
 }
 
+/** The HTTP status of each code. */
+const STATUS: Readonly<Record<InspectorErrorCode, number>> = Object.freeze({
+  inspector_invalid_config: 500,
+  inspector_invalid_query: 400,
+  inspector_not_found: 404,
+  inspector_method_not_allowed: 405,
+  inspector_unavailable: 503,
+  inspector_internal_error: 500,
+})
+
 /**
- * The catalog: the HTTP status, title and fix for each code.
+ * The HTTP status, title and fix for each code. The texts come from the message catalog
+ * (`inspector.problem.<code>.title` / `.hint`, `src/messages.ts`), so there is one place to
+ * reword or translate them.
  *
  * @example
  * PROBLEMS.inspector_not_found.status // 404
  */
-export const PROBLEMS: Readonly<Record<InspectorErrorCode, InspectorProblem>> = Object.freeze({
-  inspector_invalid_config: {
-    status: 500,
-    title: 'The inspector is misconfigured',
-    hint: 'Fix the setting named in the message in config/inspector.ts.',
-  },
-  inspector_invalid_query: {
-    status: 400,
-    title: 'Invalid query parameter',
-    hint: 'Use only type, status, request_id, cursor and limit, with the documented values.',
-  },
-  inspector_not_found: {
-    status: 404,
-    title: 'Not found',
-    hint: 'The entry does not exist (any more): entries are pruned after retentionHours.',
-  },
-  inspector_method_not_allowed: {
-    status: 405,
-    title: 'Method not allowed',
-    hint: 'The inspector API is read-only: use GET.',
-  },
-  inspector_unavailable: {
-    status: 503,
-    title: 'Inspector data is not available',
-    hint: 'Run node strut migrate to create the inspector_entries table.',
-  },
-  inspector_internal_error: {
-    status: 500,
-    title: 'The inspector failed',
-    hint: 'The app log has the details (module inspector).',
-  },
-})
+export const PROBLEMS: Readonly<Record<InspectorErrorCode, InspectorProblem>> = Object.freeze(
+  Object.fromEntries(
+    (Object.keys(STATUS) as InspectorErrorCode[]).map((code) => [
+      code,
+      Object.freeze({
+        status: STATUS[code],
+        title: inspectorMessage(`inspector.problem.${code}.title`),
+        hint: inspectorMessage(`inspector.problem.${code}.hint`),
+      }),
+    ]),
+  ) as Record<InspectorErrorCode, InspectorProblem>,
+)
 
 /**
  * An error the inspector raises on purpose: a code, a fixed message and a hint.

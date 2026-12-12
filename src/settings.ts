@@ -17,6 +17,9 @@ export const CONFIG_KEY = 'inspector'
 /** The default URL prefix of the inspector API. */
 export const DEFAULT_PATH = '/_strutvane/inspector'
 
+/** The default path of the inspector's admin screen in `@strutvane/ui` (RFC-0016 §4.1). */
+export const DEFAULT_UI_PATH = '/inspector'
+
 /**
  * What can be recorded, one switch each.
  *
@@ -44,6 +47,12 @@ export interface InspectorSettings {
   readonly allowProduction: boolean
   /** URL prefix of the API. Default `/_strutvane/inspector`. */
   readonly path: string
+  /**
+   * Where `@strutvane/ui` shows the inspector screen (RFC-0016). Default `/inspector`. Change it
+   * when the app has a page there (the boot then stops with `screen_path_conflict`). It must be
+   * apart from `path`: the API answers everything under `path` before the UI could.
+   */
+  readonly uiPath: string
   /** Open on a loopback socket while `APP_ENV=local` and no gate is bound. Default `true`. */
   readonly local: boolean
   readonly record: RecordSettings
@@ -75,6 +84,7 @@ const DEFAULTS: InspectorSettings = Object.freeze({
   enabled: false,
   allowProduction: false,
   path: DEFAULT_PATH,
+  uiPath: DEFAULT_UI_PATH,
   local: true,
   record: Object.freeze({
     requests: true,
@@ -109,6 +119,7 @@ const KNOWN = new Set<string>([
   'enabled',
   'allowProduction',
   'path',
+  'uiPath',
   'local',
   'record',
   'recordUnmatched',
@@ -141,6 +152,16 @@ export function resolveSettings(raw: unknown): InspectorSettings {
   const path = input['path'] === undefined ? DEFAULTS.path : input['path']
   if (typeof path !== 'string' || !PATH.test(path) || path.endsWith('/') || path.includes('//'))
     fail('path', 'a path such as /_strutvane/inspector (letters, digits, _ - /; no trailing /)')
+  const uiPath = input['uiPath'] === undefined ? DEFAULTS.uiPath : input['uiPath']
+  if (
+    typeof uiPath !== 'string' ||
+    !PATH.test(uiPath) ||
+    uiPath.endsWith('/') ||
+    uiPath.includes('//')
+  )
+    fail('uiPath', 'a path such as /inspector (letters, digits, _ - /; no trailing /)')
+  if (within(path, uiPath) || within(uiPath, path))
+    fail('uiPath', `a path apart from path "${path}" (the API answers everything under it)`)
   const ranges = {} as Record<keyof typeof RANGES, number>
   for (const [key, [min, max]] of Object.entries(RANGES) as [
     keyof typeof RANGES,
@@ -155,6 +176,7 @@ export function resolveSettings(raw: unknown): InspectorSettings {
     enabled: bool(input, 'enabled', DEFAULTS.enabled),
     allowProduction: bool(input, 'allowProduction', DEFAULTS.allowProduction),
     path,
+    uiPath,
     local: bool(input, 'local', DEFAULTS.local),
     record: record(input['record']),
     recordUnmatched: bool(input, 'recordUnmatched', DEFAULTS.recordUnmatched),
@@ -203,6 +225,13 @@ function list(
     if (typeof item !== 'string' || !valid(item)) fail(key, 'a list of valid names (see the docs)')
   }
   return Object.freeze([...(value as string[])])
+}
+
+/** Is `inner` the path `outer` or below it (case-insensitive, as URL routing may be)? */
+function within(outer: string, inner: string): boolean {
+  const a = outer.toLowerCase()
+  const b = inner.toLowerCase()
+  return a === b || b.startsWith(`${a}/`)
 }
 
 function fail(setting: string, expected: string): never {

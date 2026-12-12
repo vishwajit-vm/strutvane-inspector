@@ -40,3 +40,17 @@ describe('public types', () => {
     entry.summary = 'changed'
   })
 })
+
+describe('the admin screen (RFC-0016)', () => {
+  it('is a table-timeline screen whose labels are catalog keys', async () => {
+    const { inspectorScreen } = await import('../src/screen.ts')
+    type Screen = ReturnType<typeof inspectorScreen>
+    expectTypeOf<Screen['type']>().toEqualTypeOf<'table-timeline'>()
+    expectTypeOf<Screen['title']>().toEqualTypeOf<
+      import('@strutvane/framework/contracts').ScreenText
+    >()
+    // @ts-expect-error: labels are catalog keys, never plain text
+    const plain: Screen['title'] = 'Inspector'
+    expectTypeOf(plain).not.toBeAny()
+  })
+})

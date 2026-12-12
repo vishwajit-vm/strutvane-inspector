@@ -12,6 +12,10 @@
  * - **`EventBusToken`**: the `notification.sent` / `notification.failed` domain events.
  * - **`PermissionProviderToken`** (when bound) for {@link permissionGate}; **`LoggerToken`**,
  *   **`ClockToken`**.
+ * - **`ScreenRegistryToken`** (framework 0.5, RFC-0016): the admin screen `@strutvane/ui` draws,
+ *   registered in `boot()` only while the inspector is on (`src/screen.ts`), with the API's own
+ *   access rule as its `visible` check. Its labels come from the `inspector.*` catalog, added in
+ *   `register()` with `app.addMessages`.
  * - Exceptions arrive through {@link inspectorReporter}, which the app adds in `bootstrap/app.ts`.
  *
  * **It stays off** unless `config/inspector.ts` has `enabled: true` (`INSPECTOR_ENABLED=true`),
@@ -51,6 +55,7 @@ import {
   HooksToken,
   LoggerToken,
   PermissionProviderToken,
+  ScreenRegistryToken,
   type Token,
   token,
 } from '@strutvane/framework/core'
@@ -59,8 +64,10 @@ import { type InspectorGate, trustedProxyCount } from './access.ts'
 import { decideActivation } from './activation.ts'
 import { isInspectorError } from './errors.ts'
 import { createInspectorHandler, type InspectorHandler } from './http/handler.ts'
+import { INSPECTOR_MESSAGES_EN } from './messages.ts'
 import { Recorder } from './recorder.ts'
 import { createRedactor, type Redactor } from './redact.ts'
+import { INSPECTOR_PACKAGE, inspectorScreenRegistration } from './screen.ts'
 import { CONFIG_KEY, type InspectorSettings, resolveSettings } from './settings.ts'
 import { DatabaseEntryStore } from './store/store.ts'
 import { exceptionEntry, inspectorReporter, setExceptionSink } from './watchers/exception.ts'
@@ -134,6 +141,8 @@ export class InspectorServiceProvider extends ServiceProvider {
   }
 
   override register(app: Application): void {
+    // The catalog is added whether or not the inspector runs: it only fills `inspector.*` keys.
+    app.addMessages(INSPECTOR_MESSAGES_EN)
     const repository = app.configRepository
     const raw: unknown = repository.has(CONFIG_KEY) ? repository.get(CONFIG_KEY) : undefined
     try {
@@ -206,21 +215,23 @@ export class InspectorServiceProvider extends ServiceProvider {
     container.value(InspectorRecorderToken, recorder)
     recorder.start()
 
+    const trustedProxies = trustedProxyCount(
+      app.configRepository.has('app.trustProxy')
+        ? app.configRepository.get('app.trustProxy')
+        : undefined,
+      app.env('TRUST_PROXY'),
+    )
     const handler = createInspectorHandler({
       settings,
       store: () => store,
       gate: () =>
         container.has(InspectorGateToken) ? container.make(InspectorGateToken) : undefined,
       environment: app.environment,
-      trustedProxies: trustedProxyCount(
-        app.configRepository.has('app.trustProxy')
-          ? app.configRepository.get('app.trustProxy')
-          : undefined,
-        app.env('TRUST_PROXY'),
-      ),
+      trustedProxies,
       logger,
     })
     this.#handler = handler
+    this.#registerScreen(app, settings, handler, trustedProxies, logger)
     this.#watchRequests(app, settings, recorder, compact, handler)
     const safely = guarded(logger)
     if (settings.record.queries) {
@@ -270,6 +281,42 @@ export class InspectorServiceProvider extends ServiceProvider {
       this.#sink = sink
       setExceptionSink(sink)
     }
+  }
+
+  /**
+   * Register the admin screen (RFC-0016 §4.1). Without a screen registry (a framework older than
+   * 0.5, or a container without the v2 Application) there is nothing to register: the JSON API
+   * works as before, and a debug line says why no screen appears.
+   */
+  #registerScreen(
+    app: Application,
+    settings: InspectorSettings,
+    handler: InspectorHandler,
+    trustedProxies: number,
+    logger: Logger,
+  ): void {
+    const container = app.container
+    if (!container.has(ScreenRegistryToken)) {
+      logger.debug('inspector: no screen registry (framework older than 0.5); no admin screen', {
+        hint: 'Upgrade @strutvane/framework to 0.5 or later to see the inspector in @strutvane/ui.',
+      })
+      return
+    }
+    container
+      .make(ScreenRegistryToken)
+      .for(INSPECTOR_PACKAGE)
+      .add(
+        inspectorScreenRegistration({
+          settings,
+          environment: app.environment,
+          trustedProxies,
+          handler,
+          permissions: () =>
+            container.has(PermissionProviderToken)
+              ? container.make(PermissionProviderToken)
+              : undefined,
+        }),
+      )
   }
 
   #watchRequests(

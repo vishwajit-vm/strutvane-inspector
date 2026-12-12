@@ -1,13 +1,13 @@
 # @strutvane/inspector
 
-> **Status: 0.1** (on npm as `@strutvane/inspector`). The server side (recording, storage, JSON API) is built; the UI screens come next.
+> **Status: 0.1** (on npm as `@strutvane/inspector`). 0.2 (unreleased, needs framework 0.5) adds the admin screen that `@strutvane/ui` draws.
 
 **Request inspector** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps, in the spirit of Laravel Telescope: while you develop (or on a staging server), see each request, the SQL it ran, the exceptions it reported, the queue jobs and the notifications it sent.
 
 | | |
 |---|---|
 | Package | [`@strutvane/inspector`](https://www.npmjs.com/package/@strutvane/inspector) |
-| Needs | `@strutvane/framework` `^0.4.0` (peer) and a database connection |
+| Needs | `@strutvane/framework` `^0.5.0` (peer) and a database connection |
 | Docs | https://strutvane-docs.vercel.app/ |
 | License | MIT |
 
@@ -27,7 +27,7 @@ node strut add inspector
 node strut migrate
 ```
 
-`node strut add` installs the npm package and runs its installer in one step. (With framework 0.5 or later, `npm install @strutvane/inspector` followed by `node strut install:inspector` does the same; framework 0.4 has only `node strut add`.)
+`node strut add` installs the npm package and runs its installer in one step (`npm install @strutvane/inspector` followed by `node strut install:inspector` does the same).
 
 The installer writes `config/inspector.ts`, the `create_inspector_entries_table` migration, `INSPECTOR_ENABLED=false` and `INSPECTOR_ALLOW_PRODUCTION=false` in `.env` and `.env.example`, and lists the provider in `bootstrap/providers.ts`. The migration creates `inspector_entries` as an internal table (`{ internal: true }`, like the framework's own tables), so `migrate` never turns it into an app resource with an API, a screen or a sidebar entry. (An app that installed 0.1.0 has the table listed under `resources` in `.strutvane/resources.json`; nothing serves it, and you can leave it: editing a migration that has already run would only show up as drift.) Then, in `.env`:
 
@@ -61,13 +61,24 @@ app.container.value(InspectorGateToken, permissionGate())
 
 `permissionGate()` admits a signed-in **platform** user (not a tenant user: entries cross tenants) whom your permission provider (for example `@strutvane/auth`) grants exactly `inspector.view`. Wildcard grants (`*`, `inspector.*`, `*.view`) are not enough: grant the permission by name to the people who should see debug data. Any function `({ actor, ip, permissions }) => boolean | Promise<boolean>` works as a gate; only `true` admits, and a gate that throws denies.
 
+## The admin screen (`@strutvane/ui`)
+
+The inspector ships no UI code. It registers one admin screen with the framework (RFC-0016), and `@strutvane/ui` draws it: a newest-first table with tabs (All, Requests, Queries, Exceptions, Jobs, Notifications), filters (type, status, request id), "Load older", a detail panel (summary, request id, the SQL of a query, the stack of an exception, the full redacted content) and a "Same request" link that filters the table to everything recorded in that request. It polls the first page every 10 seconds while the page is visible. The page is at `/inspector` (setting `uiPath`), in the sidebar group "Developer".
+
+- **Who sees it:** exactly who the API admits. The screen's check *is* the API's access rule, so with a gate only the users your gate admits see it, and in local mode it shows on your own machine without signing in. It is never shown to users acting in a tenant (entries cross tenants), to guests outside local mode, or when the inspector is off. The rule itself is never sent to the browser, and the API still checks every request.
+- **Labels** come from the `inspector.*` message catalog and are resolved in each request's locale. To reword or translate them, define the same keys in your app's catalog (`lang/<locale>/*.ts`), for example `'inspector.screen.title': 'Debug log'`. The keys are listed in `src/messages.ts`.
+- **A page already at `/inspector`:** the boot stops with `screen_path_conflict`; set `uiPath: '/tools/inspector'` (any path apart from `path`).
+- **Older framework:** without the screen registry (framework before 0.5) there is no screen; the JSON API works as before.
+
 ## The API (read-only)
 
 | Request | Answer |
 |---|---|
-| `GET /_strutvane/inspector/api/entries` | `{ "data": [Entry…], "next_cursor": "…" \| null }`, newest first |
+| `GET /_strutvane/inspector/api/entries` | `{ "data": [Entry…], "meta": { "page": { "size": 50, "hasMore": true, "nextCursor": "…" } }, "next_cursor": "…" \| null }`, newest first |
 | `…/entries?type=query&status=slow&request_id=…&limit=20&cursor=…` | filtered; `type` is `request`, `query`, `exception`, `job` or `notification`; `limit` 1 to 100 (default 50) |
 | `GET /_strutvane/inspector/api/entries/<id>` | `{ "data": Entry }` |
+
+The list answers the framework's list shape (`meta.page`: the page size used, whether older entries exist, and the cursor for them; `nextCursor` is absent on the last page). `next_cursor` is the 0.1 member, kept so 0.1 clients keep paging (deprecated: read `meta.page.nextCursor`; it goes in a later minor); it always equals `meta.page.nextCursor` (or `null`).
 
 An entry: `{ id, type, requestId, status, durationMs, summary, content, createdAt }`. Everything recorded during one request shares its `requestId`, so `?request_id=<id>` shows a request with its queries and exceptions.
 
@@ -80,6 +91,7 @@ Errors are RFC 9457 problems (`application/problem+json`) with a stable `code`: 
 | `enabled` | `env INSPECTOR_ENABLED` / `false` | record and serve |
 | `allowProduction` | `env INSPECTOR_ALLOW_PRODUCTION` / `false` | allow `enabled` in production |
 | `path` | `/_strutvane/inspector` | API prefix |
+| `uiPath` | `/inspector` | where `@strutvane/ui` shows the inspector screen; must be apart from `path` |
 | `local` | `true` | open on localhost while `APP_ENV=local` and no gate is bound (see "Closed" above for the full conditions) |
 | `recordUnmatched` | `false` | also record requests that matched no route and returned 404 (off by default: path scanners would fill the table) |
 | `record` | all `true` | `requests`, `queries`, `exceptions`, `jobs`, `notifications` |
