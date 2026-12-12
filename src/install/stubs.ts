@@ -44,7 +44,7 @@ export default defineConfig((env) => ({
   path: '/_strutvane/inspector',
   /** Where @strutvane/ui shows the inspector screen (framework 0.5+). Move it if the app has a page there. */
   uiPath: '/inspector',
-  /** Open on localhost, without a gate, while APP_ENV=local (never in production). */
+  /** Open on localhost, without a gate, while APP_ENV=local (never in production, never behind a proxy or tunnel). */
   local: true,
   record: { requests: true, queries: true, exceptions: true, jobs: true, notifications: true },
   /** Queries at least this slow (ms) are flagged "slow". */

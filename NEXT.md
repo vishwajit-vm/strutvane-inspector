@@ -41,6 +41,14 @@ is on npm (expected). Then: `npm install` to refresh the lockfile, re-run the ga
   rewording; `meta.page`), `test/messages.test.ts` (4), `test/types.test-d.ts` (+1).
 - README "The admin screen", API shape, `uiPath`; minor changeset `.changeset/admin-screen.md`.
 
+- **Merged `fix/0.1.2`** (local mode also requires a loopback `Host` header; harness sends `Host` as a header from a
+  fixed bind origin; boot warning when local mode is on and `APP_URL` is not loopback; version 0.1.2). Conflicts only
+  in `NEXT.md` and the config stub (both sides kept).
+- Review lows: docs now say the screen is "never shown when the API would refuse" (a slow gate can hide it even when
+  the API would answer); `InspectorAccessContext.signal` (optional, additive) is passed to the gate: the request's
+  signal in the API, the check's budget signal in `visible`; `permissionGate()` skips its probes once aborted. Tests:
+  both signals reach the gate; a 400 ms provider hides the screen and the probes never run.
+
 ### Deviations
 1. `guests: true` only while local mode can apply (above), not unconditionally.
 2. New setting `uiPath` (the framework's `screen_path_conflict` hint names the add-on's path setting).
@@ -54,10 +62,26 @@ is on npm (expected). Then: `npm install` to refresh the lockfile, re-run the ga
 - e2e with ui `feat/admin-screens` in a real browser (ui NEXT.md).
 
 ### Gate
-`npm.cmd run ci` with the tarball installed (after `npm ci` + `npm install --no-save <tarball>`), 3 runs in a row,
-2026-12-13 02:58–02:59 IST, logs `packages/_work/_test-logs/inspector-screens-1213-gate{1,2,3}.log`, *agent-reported*:
-each exit 0, **12 files, 278 passed**, type errors none, coverage 96.55 / 93.52 / 98.62 / 97.35 (stmts / branches /
-funcs / lines), build OK. Baseline on 0.1.1 with the tarball: 10 files, 224 passed.
+`npm.cmd run ci` with the tarball installed (after `npm ci` + `npm install --no-save <tarball>`), *agent-reported*:
+- at 1eceb28: 3 runs in a row (02:58–02:59 IST), each exit 0, 12 files, 278 passed, coverage 96.55 / 93.52 / 98.62 /
+  97.35, build OK (logs `packages/_work/_test-logs/inspector-screens-1213-gate{1,2,3}.log`);
+- after merging `fix/0.1.2` and the review lows: 3 runs in a row (03:15–03:15 IST), each exit 0, **12 files, 291
+  passed**, coverage 96.4 / 93.49 / 98.64 / 97.27, build OK (logs `…/inspector-screens-1213b-gate{1,2,3}.log`).
+Baseline on 0.1.1 with the tarball: 10 files, 224 passed.
+## `fix/0.1.2` (2026-12-13, agent for the account A coordinator): 0.1.2 patch, PR open, not merged
+
+From `origin/main` 709b971 (0.1.1); framework 0.4.1 from npm (the lockfile's pin), no tarball.
+- Local mode also requires a loopback `Host` header (`localhost`, `*.localhost`, `127.x.y.z`, `[::1]`, any port);
+  a missing or malformed `Host` denies (`hostHeaderName`, `hasLoopbackHostHeader` in `src/access.ts`). The URL-host
+  check stays.
+- Test harness: request URLs use a fixed bind origin (`BIND_ORIGIN` = `http://127.0.0.1:3000`, as the framework's
+  Node server builds them) and `host` is sent as a real header (`null` = none).
+- Tests: unit (public names, ports, IPv6, garbage, missing Host, gate unaffected, fast-check on `hostHeaderName`);
+  through the app: a public Host + loopback peer + no forwarding headers is hidden (failed before the change), loopback
+  Hosts admitted, missing Host hidden; boot warning when local mode is on and `APP_URL` is not loopback.
+- README: local mode never behind a reverse proxy or tunnel; config stub comment. Patch changeset, versioned to
+  0.1.2 (`changeset version`), lockfile root version bumped (lines 3 and 9).
+- Gate *(agent-reported)*: `npm.cmd run ci` 3 runs in a row, each exit 0: 10 files, 235 passed, coverage 96.46 / 93.26 / 98.5 / 97.4, build OK (logs `packages/_work/_test-logs/inspector-012-gate{1,2,3}.log`). Baseline 0.1.1: 224.
 
 ## `fix/0.1.1` (2026-12-12, agent for the account A coordinator): 0.1.1 patch, not merged
 
