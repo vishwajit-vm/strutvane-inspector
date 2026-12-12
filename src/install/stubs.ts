@@ -1,6 +1,6 @@
 /**
- * The files `node strut install:inspector` writes into an app: `config/inspector.ts` and the
- * migration for `inspector_entries`. The app owns both afterwards (the Laravel way).
+ * The files the installer (`node strut add inspector`) writes into an app: `config/inspector.ts`
+ * and the migration for `inspector_entries`. The app owns both afterwards (the Laravel way).
  *
  * The migration's file name carries a fixed timestamp, so installing twice (or in any order with
  * other packages) never creates a second copy: the installer only writes it when it is missing.
@@ -63,6 +63,12 @@ export default defineConfig((env) => ({
  * The migration's source (the same table as `createInspectorTables`, through the schema builder,
  * so `migrate`, rollbacks and drift checks treat it like any other table).
  *
+ * The table is created `{ internal: true }`, as the framework creates its own bookkeeping tables
+ * (jobs, cache, notifications): `migrate` then lists it under `internal` in
+ * `.strutvane/resources.json`, never as an app resource with an API, a screen or a sidebar entry
+ * (acceptance run 2026-12-12, J-11). The inspector serves its entries only through its own gated
+ * endpoints.
+ *
  * @example
  * await fs.write(MIGRATION_PATH, MIGRATION_SOURCE)
  */
@@ -70,7 +76,8 @@ export const MIGRATION_SOURCE: string = `import { migration } from '@strutvane/f
 
 // The inspector's table (@strutvane/inspector): redacted entries for requests, queries,
 // exceptions, jobs and notifications. Times are epoch milliseconds. The inspector prunes it itself
-// (retentionHours and maxEntries in config/inspector.ts).
+// (retentionHours and maxEntries in config/inspector.ts). Internal: no generated API, screen or
+// sidebar entry; the inspector serves it through its own gated endpoints.
 export default migration({
   up(schema) {
     schema.create('inspector_entries', (t) => {
@@ -85,7 +92,7 @@ export default migration({
       t.index(['created_at'])
       t.index(['type', 'id'])
       t.index(['request_id'])
-    })
+    }, { internal: true })
   },
   down(schema) {
     schema.dropIfExists('inspector_entries')

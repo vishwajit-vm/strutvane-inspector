@@ -1,7 +1,7 @@
 {
   "name": "@strutvane/inspector",
-  "version": "0.1.0",
-  "description": "A request inspector for Strutvane apps, like Laravel Telescope: records requests, queries, exceptions, logs, jobs and mail in development and staging, redacted and pruned, behind a deny-by-default gate.",
+  "version": "0.1.1",
+  "description": "A request inspector for Strutvane apps, like Laravel Telescope: records requests, queries, exceptions, jobs and notifications in development and staging, redacted and pruned, behind a deny-by-default gate.",
   "keywords": [
     "strutvane",
     "inspector",
@@ -90,7 +90,7 @@
     "manifestVersion": 1,
     "id": "inspector",
     "displayName": "Inspector",
-    "description": "See requests, queries, exceptions, logs, jobs and mail while you develop",
+    "description": "See requests, queries, exceptions, jobs and notifications while you develop",
     "category": "developer-tools",
     "tags": [
       "debugging",
@@ -109,7 +109,7 @@
       "env": [
         {
           "key": "INSPECTOR_ENABLED",
-          "description": "Record requests, queries, exceptions, logs, jobs and mail (off by default; refused in production unless INSPECTOR_ALLOW_PRODUCTION=true)",
+          "description": "Record requests, queries, exceptions, jobs and notifications (off by default; refused in production unless INSPECTOR_ALLOW_PRODUCTION=true)",
           "secret": false
         }
       ],

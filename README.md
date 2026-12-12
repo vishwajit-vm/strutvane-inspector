@@ -1,12 +1,12 @@
 # @strutvane/inspector
 
-> **Status: 0.1 in development** (branch `feat/inspector-0.1`, not on npm yet). The server side (recording, storage, JSON API) is built; the UI screens come next.
+> **Status: 0.1** (on npm as `@strutvane/inspector`). The server side (recording, storage, JSON API) is built; the UI screens come next.
 
 **Request inspector** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps, in the spirit of Laravel Telescope: while you develop (or on a staging server), see each request, the SQL it ran, the exceptions it reported, the queue jobs and the notifications it sent.
 
 | | |
 |---|---|
-| Package | `@strutvane/inspector` |
+| Package | [`@strutvane/inspector`](https://www.npmjs.com/package/@strutvane/inspector) |
 | Needs | `@strutvane/framework` `^0.4.0` (peer) and a database connection |
 | Docs | https://strutvane-docs.vercel.app/ |
 | License | MIT |
@@ -23,12 +23,13 @@
 ## Install
 
 ```bash
-npm install @strutvane/inspector
-node strut install:inspector
+node strut add inspector
 node strut migrate
 ```
 
-The installer writes `config/inspector.ts`, the `create_inspector_entries_table` migration, `INSPECTOR_ENABLED=false` and `INSPECTOR_ALLOW_PRODUCTION=false` in `.env` and `.env.example`, and lists the provider in `bootstrap/providers.ts`. Then, in `.env`:
+`node strut add` installs the npm package and runs its installer in one step. (With framework 0.5 or later, `npm install @strutvane/inspector` followed by `node strut install:inspector` does the same; framework 0.4 has only `node strut add`.)
+
+The installer writes `config/inspector.ts`, the `create_inspector_entries_table` migration, `INSPECTOR_ENABLED=false` and `INSPECTOR_ALLOW_PRODUCTION=false` in `.env` and `.env.example`, and lists the provider in `bootstrap/providers.ts`. The migration creates `inspector_entries` as an internal table (`{ internal: true }`, like the framework's own tables), so `migrate` never turns it into an app resource with an API, a screen or a sidebar entry. (An app that installed 0.1.0 has the table listed under `resources` in `.strutvane/resources.json`; nothing serves it, and you can leave it: editing a migration that has already run would only show up as drift.) Then, in `.env`:
 
 ```dotenv
 INSPECTOR_ENABLED=true

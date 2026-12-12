@@ -2,9 +2,11 @@
  * The installer through the framework's real installer kit (staged, transactional writes), on a
  * skeleton-shaped app, plus the text patcher on every shape it must (and must not) edit.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { checkIdempotent, runInstaller } from '@strutvane/framework/devkit'
+import type { Migration } from '@strutvane/framework/schema'
 import { describe, expect, it } from 'vitest'
 import {
   addToConfigIndex,
@@ -14,7 +16,12 @@ import {
   removeFromConfigIndex,
   removeFromProviders,
 } from '../src/install/patch.ts'
-import { CONFIG_PATH, CONFIG_SOURCE, MIGRATION_PATH } from '../src/install/stubs.ts'
+import {
+  CONFIG_PATH,
+  CONFIG_SOURCE,
+  MIGRATION_PATH,
+  MIGRATION_SOURCE,
+} from '../src/install/stubs.ts'
 import installerDefault, { installer } from '../src/installer.ts'
 import { tempDir } from './helpers/app.ts'
 
@@ -49,7 +56,45 @@ function skeleton(): string {
 
 const read = (root: string, path: string) => readFileSync(join(root, path), 'utf8')
 
+/** A blueprint that accepts every column call (the real one is the framework's; tested there). */
+function anyBlueprint(): unknown {
+  const chain: unknown = new Proxy(() => chain, { get: () => chain, apply: () => chain })
+  return chain
+}
+
+/**
+ * Run the migration file exactly as the installer writes it (imported through the real
+ * `migration()` of `@strutvane/framework/schema`) and record each `schema.create` call.
+ */
+async function createdTables(): Promise<{ table: string; options: unknown }[]> {
+  const repo = resolve(import.meta.dirname, '..')
+  mkdirSync(join(repo, '.vitest'), { recursive: true })
+  const dir = mkdtempSync(join(repo, '.vitest', 'migration-'))
+  try {
+    const file = join(dir, 'create_inspector_entries_table.ts')
+    writeFileSync(file, MIGRATION_SOURCE)
+    const loaded = (await import(pathToFileURL(file).href)) as { default: Migration }
+    const created: { table: string; options: unknown }[] = []
+    const recorder = {
+      create(table: string, define: (t: never) => void, options?: unknown) {
+        define(anyBlueprint() as never)
+        created.push({ table, options })
+      },
+    }
+    loaded.default.up(recorder as never)
+    return created
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 describe('installer', () => {
+  it('creates inspector_entries as an internal table, never an app resource (J-11)', async () => {
+    expect(await createdTables()).toEqual([
+      { table: 'inspector_entries', options: { internal: true } },
+    ])
+  })
+
   it('writes config, migration, the env key and registers provider + config', async () => {
     const root = skeleton()
     const result = await runInstaller(installer, { projectRoot: root })

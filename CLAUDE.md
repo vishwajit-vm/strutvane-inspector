@@ -12,7 +12,7 @@ A request inspector for Strutvane apps (Laravel Telescope): records requests, qu
 
 ## Status
 
-- 0.1 in development on `feat/inspector-0.1` (version `0.0.0` + a minor changeset → `0.1.0`). Not on npm. See `NEXT.md` and `RELEASE-READINESS.md`.
+- 0.1.0 is on npm. 0.1.1 (acceptance fixes of 2026-12-12: internal table, README) is on `fix/0.1.1`. See `NEXT.md` and `RELEASE-READINESS.md`.
 - Not yet a target in strutvane-tooling's `manifest.json`: the synced files were copied verbatim from tooling `origin/main` (see NEXT.md).
 
 ## Code map
@@ -28,7 +28,7 @@ A request inspector for Strutvane apps (Laravel Telescope): records requests, qu
 | `src/watchers/*` | Entry builders: request, query, exception (+ `inspectorReporter`), job, notification; `url.ts` masks token-like path segments and reduces URLs to their origin |
 | `src/http/*` | Read-only API handler, strict query parser, RFC 9457 responses |
 | `src/provider.ts` | Service provider: hooks, `onQuery`, `manager.listen`, bus events, tokens |
-| `src/installer.ts`, `src/install/*` | `node strut install:inspector` |
+| `src/installer.ts`, `src/install/*` | `node strut add inspector` (`install:inspector` from framework 0.5); the migration creates the table `{ internal: true }` |
 
 ## Commands
 
