@@ -16,7 +16,13 @@
  *    - no forwarding headers on the request (`Forwarded`, `X-Forwarded-For`,
  *      `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `Via`): a proxy or tunnel on the
  *      same machine connects from loopback on behalf of others;
- *    - a loopback client address and a loopback host name (`localhost`, `127.x.y.z`, `[::1]`).
+ *    - a loopback client address and a loopback host name (`localhost`, `127.x.y.z`, `[::1]`),
+ *      both in the request URL and in the **`Host` header** (a missing `Host` denies). The
+ *      framework's server builds the request URL from its bind address or `APP_URL`, not from
+ *      `Host`, so only the header shows the name the client asked for: a reverse proxy or tunnel
+ *      on the same machine connects from loopback but forwards a public `Host`.
+ *
+ *    Local mode is for your own machine only: never turn it on behind a reverse proxy or tunnel.
  * 4. A gate that throws or returns anything but `true` denies (fail closed).
  *
  * @module
@@ -154,6 +160,35 @@ export function isCrossOrigin(request: Request): boolean {
 }
 
 /**
+ * The host name of a `Host` header value, lowercase, without the port (`Localhost:3000` →
+ * `localhost`, `[::1]:3000` → `[::1]`), or `undefined` when the header is missing or is not a
+ * plain authority (userinfo, a path, spaces, garbage).
+ *
+ * @example
+ * hostHeaderName('127.0.0.1:3000') // '127.0.0.1'
+ * hostHeaderName(null) // undefined
+ */
+export function hostHeaderName(value: string | null): string | undefined {
+  if (value === null) return undefined
+  const trimmed = value.trim()
+  if (trimmed === '' || trimmed.length > 255 || /[\s/\\?#@]/.test(trimmed)) return undefined
+  if (!URL.canParse(`http://${trimmed}`)) return undefined
+  return new URL(`http://${trimmed}`).hostname.toLowerCase().replace(/\.$/, '')
+}
+
+/**
+ * Is the request's `Host` header a loopback name (`localhost`, `*.localhost`, `127.x.y.z`,
+ * `[::1]`, with or without a port)? A missing or malformed header is not (fail closed).
+ *
+ * @example
+ * hasLoopbackHostHeader(new Request('http://127.0.0.1:3000/', { headers: { host: 'localhost:3000' } })) // true
+ */
+export function hasLoopbackHostHeader(request: Request): boolean {
+  const name = hostHeaderName(request.headers.get('host'))
+  return name !== undefined && isLoopbackHost(name)
+}
+
+/**
  * Does the request carry any {@link FORWARDING_HEADERS}?
  *
  * @example
@@ -186,7 +221,8 @@ export async function admits(options: {
       options.trustedProxies === 0 &&
       !isForwarded(options.request) &&
       isLoopback(options.context.ip) &&
-      isLoopbackHost(new URL(options.request.url).hostname)
+      isLoopbackHost(new URL(options.request.url).hostname) &&
+      hasLoopbackHostHeader(options.request)
     )
   }
   try {

@@ -149,8 +149,15 @@ export function permissionsFor(
   }
 }
 
-/** How {@link InspectorApp.call} is called. */
-export type CallInit = RequestInit & { actor?: Actor | null; ip?: string; host?: string }
+/**
+ * How {@link InspectorApp.call} is called. `host` is the `Host` header (default `localhost`;
+ * `null` sends none). The request URL always uses {@link BIND_ORIGIN}, like the framework's
+ * server, which builds it from its bind address, never from `Host`.
+ */
+export type CallInit = RequestInit & { actor?: Actor | null; ip?: string; host?: string | null }
+
+/** The origin request URLs carry, as the framework's Node server builds them (bind address). */
+export const BIND_ORIGIN = 'http://127.0.0.1:3000'
 
 /** What {@link inspectorApp} returns. */
 export interface InspectorApp {
@@ -227,9 +234,11 @@ export async function inspectorApp(options: InspectorAppOptions = {}): Promise<I
     await app.shutdown()
   })
   const call: InspectorApp['call'] = (path, init = {}) => {
-    const { actor = null, ip = '127.0.0.1', host, ...rest } = init
-    const url = `http://${host ?? 'localhost'}${path}`
-    return app.handle(new Request(url, rest), {
+    const { actor = null, ip = '127.0.0.1', host = 'localhost', ...rest } = init
+    const headers = new Headers(rest.headers)
+    if (host === null) headers.delete('host')
+    else headers.set('host', host)
+    return app.handle(new Request(`${BIND_ORIGIN}${path}`, { ...rest, headers }), {
       ip,
       testing: { ...(actor === null ? {} : { actor }) },
     })

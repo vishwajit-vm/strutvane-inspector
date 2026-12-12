@@ -1,5 +1,11 @@
 # @strutvane/inspector
 
+## 0.1.2
+
+### Patch Changes
+
+- Local mode also checks the `Host` header: it must name a loopback host (`localhost`, `127.x.y.z` or `[::1]`, any port), and a request without one is refused. A warning is logged at boot when local mode is on and `APP_URL` is not a loopback address. The README says local mode is for your own machine only, never behind a reverse proxy or tunnel.
+
 ## 0.1.1
 
 ### Patch Changes
