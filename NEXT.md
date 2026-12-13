@@ -1,5 +1,14 @@
 # NEXT: `feat/inspector-0.1` (@strutvane/inspector 0.1)
 
+## `feat/admin-screens`: release-prepared as 0.2.0 (2026-12-13, agent for the account A coordinator)
+
+- Merged `origin/main` b058a1d (PR #11, fix/0.1.2; no file changes, the branch already had it). Framework 0.5.0 is on
+  npm: `npm install` refreshed the lockfile from the registry (0 `file:` entries; peer `^0.5.0`, dev `0.5.0`,
+  `strutvane.framework`/`compat` `^0.5.0` were already set). CLAUDE.md status updated.
+- Gate (Windows, Node 24.21): 3x in a row green, 291 passed each (coverage 96.4 / 93.49 / 98.64 / 97.27).
+- `changeset version` → 0.2.0; lockfile root lines 3/9 bumped; gate green again after versioning.
+- PR to `main` opened, not merged: the coordinator verifies and merges; the lead approves the staged release.
+
 ## `feat/admin-screens` (2026-12-13, agent for the account A coordinator): RFC-0016 step 3, not merged
 
 Branch from `origin/main` 709b971 (0.1.1). **RFC-0016 is accepted** (decision #148). Built and tested against the framework

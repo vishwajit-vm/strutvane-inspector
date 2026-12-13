@@ -12,8 +12,8 @@ A request inspector for Strutvane apps (Laravel Telescope): records requests, qu
 
 ## Status
 
-- 0.1.0 is on npm. 0.1.1 (acceptance fixes of 2026-12-12: internal table, README) is on `fix/0.1.1`. See `NEXT.md` and `RELEASE-READINESS.md`.
-- 0.2 (RFC-0016 admin screen, `meta.page`, `inspector.*` catalog, `uiPath`) is on `feat/admin-screens`, built against the framework 0.5.0 tarball; waits for framework 0.5.0 on npm (lockfile).
+- 0.1.2 is on npm (0.1.1: internal table, README; 0.1.2: local mode checks the `Host` header). See `NEXT.md` and `RELEASE-READINESS.md`.
+- 0.2 (RFC-0016 admin screen, `meta.page`, `inspector.*` catalog, `uiPath`) is on `feat/admin-screens`; dev dependency and lockfile on the published framework 0.5.0.
 - Not yet a target in strutvane-tooling's `manifest.json`: the synced files were copied verbatim from tooling `origin/main` (see NEXT.md).
 
 ## Code map
