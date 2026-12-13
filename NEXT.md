@@ -1,5 +1,82 @@
 # NEXT: `feat/inspector-0.1` (@strutvane/inspector 0.1)
 
+## `feat/admin-screens`: release-prepared as 0.2.0 (2026-12-13, agent for the account A coordinator)
+
+- Merged `origin/main` b058a1d (PR #11, fix/0.1.2; no file changes, the branch already had it). Framework 0.5.0 is on
+  npm: `npm install` refreshed the lockfile from the registry (0 `file:` entries; peer `^0.5.0`, dev `0.5.0`,
+  `strutvane.framework`/`compat` `^0.5.0` were already set). CLAUDE.md status updated.
+- Gate (Windows, Node 24.21): 3x in a row green, 291 passed each (coverage 96.4 / 93.49 / 98.64 / 97.27).
+- `changeset version` → 0.2.0; lockfile root lines 3/9 bumped; gate green again after versioning.
+- PR to `main` opened, not merged: the coordinator verifies and merges; the lead approves the staged release.
+
+## `feat/admin-screens` (2026-12-13, agent for the account A coordinator): RFC-0016 step 3, not merged
+
+Branch from `origin/main` 709b971 (0.1.1). **RFC-0016 is accepted** (decision #148). Built and tested against the framework
+tarball `packages/_work/_tarballs/strutvane-framework-0.5.0-pre.tgz` (from framework `release/0.5.0`, installed with
+`npm install --no-save`; its package.json still says 0.4.2). package.json: peer `^0.5.0`, dev `0.5.0`,
+`strutvane.framework`/`compat` `^0.5.0`; **lockfile untouched**, so `npm ci` and GitHub CI fail until framework 0.5.0
+is on npm (expected). Then: `npm install` to refresh the lockfile, re-run the gate, PR. No PR, no merge, no `changeset version`.
+
+### Done (RFC-0016 §4.1)
+- **Screen** `src/screen.ts`: `inspectorScreen(settings)` is the RFC §4.1 `table-timeline` entry (id `inspector`, path
+  `uiPath`, nav Developer / `activity` / 10, list `{path}/api/entries` cursor/limit 50/100 newest-first, rowKey `id`,
+  timeField `createdAt`, 5 columns, 6 tabs, filters type (enum) / status (32) / request_id (64), detail with SQL/stack
+  `showIf`, "Same request" link, refresh 10 s). Labels are `ScreenText` catalog keys (no fallback: the catalog is
+  registered). `inspectorScreenRegistration()`: `audience: 'platform'`, `visible` = the API's own rule
+  (`handler.admitted()` = `admits()`), `guests: true` **only while local mode can apply** (`local` on, `APP_ENV=local`,
+  `TRUST_PROXY` 0), so a custom gate that admits guests never opens the screen to guests elsewhere.
+- **Provider**: `register()` adds `INSPECTOR_MESSAGES_EN` with `app.addMessages`; `boot()` registers the screen via
+  `app.make(ScreenRegistryToken).for('@strutvane/inspector')` only when the inspector is active (off, production
+  refused, or no database → no screen); without the token, a debug line and no screen.
+- **`meta.page`** on the list (`{ size: limit, hasMore, nextCursor? }`); `next_cursor` kept (deprecated).
+- **Catalog** `src/messages.ts` (`inspector.*`): screen labels, problem titles/hints (`PROBLEMS` is now built from it),
+  query error details. `inspectorMessage(key, params)` fills `{placeholders}`.
+- **Setting `uiPath`** (default `/inspector`; refused inside/around `path`, malformed, `//`); added to the config stub.
+- Coordinator's security re-review items (2026-12-13): **local mode already required `APP_ENV=local` AND a loopback
+  client** (plus loopback host, no forwarding headers, `TRUST_PROXY` 0) in 0.1.x, both for the API and now the screen;
+  no code change was needed. Regression tests added (`test/screen.test.ts`, "local mode needs APP_ENV=local AND a
+  loopback client": local+loopback allowed; local+remote, production (allowed to run)+loopback, staging+loopback,
+  development+loopback, same-host proxy (`Via`) denied, API and screen agreeing). **Entry ids**: the detail endpoint
+  already accepted only lowercase UUIDs (`ENTRY_ID`) and answers `404 inspector_not_found` for anything else; tests
+  for `''`, `.`, `..`, `%2e%2e`, `%2E`, `%2F`, uppercase, a bad hex digit, an extra segment, `%00`, 300 chars. The
+  list's `cursor` is refused with **400** `inspector_invalid_query` (not 404) for `''`, `.`, `..`, `%2e%2e`, … :
+  a query parameter, documented as 400 in 0.1, and RFC §3.5 lets a hand-edited URL get the endpoint's own 400
+  (a 404 would make the ui show "not found or no access" for the whole screen). Flag if the coordinator wants 404.
+- Tests: `test/screen.test.ts` (49: served entry = RFC entry with catalog text; access matrix through the framework's
+  real manifest: local mode guest yes, remote/public host/forwarded/cross-site/TRUST_PROXY/local off/staging no;
+  permissionGate: granted platform actor yes, no grant / tenant member with grant / guest / wildcard no; throwing and
+  hanging gate hide the screen only; no screen when off / production / no database; `register()` resolves nothing;
+  registry frozen after boot; `uiPath` moves it; a GET route at `/inspector` → `screen_path_conflict`; app catalog
+  rewording; `meta.page`), `test/messages.test.ts` (4), `test/types.test-d.ts` (+1).
+- README "The admin screen", API shape, `uiPath`; minor changeset `.changeset/admin-screen.md`.
+
+- **Merged `fix/0.1.2`** (local mode also requires a loopback `Host` header; harness sends `Host` as a header from a
+  fixed bind origin; boot warning when local mode is on and `APP_URL` is not loopback; version 0.1.2). Conflicts only
+  in `NEXT.md` and the config stub (both sides kept).
+- Review lows: docs now say the screen is "never shown when the API would refuse" (a slow gate can hide it even when
+  the API would answer); `InspectorAccessContext.signal` (optional, additive) is passed to the gate: the request's
+  signal in the API, the check's budget signal in `visible`; `permissionGate()` skips its probes once aborted. Tests:
+  both signals reach the gate; a 400 ms provider hides the screen and the probes never run.
+
+### Deviations
+1. `guests: true` only while local mode can apply (above), not unconditionally.
+2. New setting `uiPath` (the framework's `screen_path_conflict` hint names the add-on's path setting).
+3. Problem titles/hints and query details moved to the catalog too (RFC §3.8), but the API still answers them in English
+   (no per-request locale for problems yet).
+4. Bad `cursor` stays a 400 (above).
+
+### Left for the release
+- Framework 0.5.0 on npm → `npm install` (lockfile) → gate 3x → PR → `changeset version` (0.2.0).
+- `security-reviewer` / `strutvane-ecosystem-guardian` were not run on this diff by this agent.
+- e2e with ui `feat/admin-screens` in a real browser (ui NEXT.md).
+
+### Gate
+`npm.cmd run ci` with the tarball installed (after `npm ci` + `npm install --no-save <tarball>`), *agent-reported*:
+- at 1eceb28: 3 runs in a row (02:58–02:59 IST), each exit 0, 12 files, 278 passed, coverage 96.55 / 93.52 / 98.62 /
+  97.35, build OK (logs `packages/_work/_test-logs/inspector-screens-1213-gate{1,2,3}.log`);
+- after merging `fix/0.1.2` and the review lows: 3 runs in a row (03:15–03:15 IST), each exit 0, **12 files, 291
+  passed**, coverage 96.4 / 93.49 / 98.64 / 97.27, build OK (logs `…/inspector-screens-1213b-gate{1,2,3}.log`).
+Baseline on 0.1.1 with the tarball: 10 files, 224 passed.
 ## `fix/0.1.2` (2026-12-13, agent for the account A coordinator): 0.1.2 patch, PR open, not merged
 
 From `origin/main` 709b971 (0.1.1); framework 0.4.1 from npm (the lockfile's pin), no tarball.

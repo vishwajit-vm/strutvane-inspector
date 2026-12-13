@@ -3,7 +3,8 @@
  * Telescope. Most apps only need the provider (`@strutvane/inspector/provider`, listed by the
  * installer), `INSPECTOR_ENABLED=true` in `.env`, and a gate; this entry exposes the building
  * blocks for custom setups and tests: settings, the activation rule, access rules, the recorder,
- * the store, the watchers' entry builders, the HTTP handler and the redactor.
+ * the store, the watchers' entry builders, the HTTP handler, the redactor, the admin screen entry
+ * (RFC-0016) and the `inspector.*` message catalog.
  *
  * ```ts
  * import { InspectorGateToken, permissionGate } from '@strutvane/inspector/provider'
@@ -45,7 +46,14 @@ export {
   type InspectorHandler,
   type InspectorHandlerOptions,
 } from './http/handler.ts'
-export { DEFAULT_LIMIT, MAX_LIMIT, parseListQuery } from './http/query.ts'
+export {
+  DEFAULT_LIMIT,
+  MAX_LIMIT,
+  parseListQuery,
+  REQUEST_ID_MAX,
+  STATUS_MAX,
+} from './http/query.ts'
+export { INSPECTOR_MESSAGES, INSPECTOR_MESSAGES_EN, inspectorMessage } from './messages.ts'
 export {
   isRecordingSuppressed,
   Recorder,
@@ -54,8 +62,18 @@ export {
 } from './recorder.ts'
 export { createRedactor, ELIDED, type RedactOptions, type Redactor } from './redact.ts'
 export {
+  INSPECTOR_PACKAGE,
+  INSPECTOR_REFRESH_SECONDS,
+  INSPECTOR_SCREEN_ID,
+  type InspectorScreenOptions,
+  inspectorScreen,
+  inspectorScreenRegistration,
+  localModePossible,
+} from './screen.ts'
+export {
   CONFIG_KEY,
   DEFAULT_PATH,
+  DEFAULT_UI_PATH,
   type InspectorSettings,
   type RecordSettings,
   resolveSettings,

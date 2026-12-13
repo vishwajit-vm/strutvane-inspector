@@ -7,6 +7,7 @@
  */
 import { isEntryType } from '../entry.ts'
 import { InspectorError } from '../errors.ts'
+import { inspectorMessage } from '../messages.ts'
 import type { ListQuery } from '../store/store.ts'
 
 /** Entries per page when `limit` is not given. */
@@ -15,8 +16,12 @@ export const DEFAULT_LIMIT = 50
 export const MAX_LIMIT = 100
 
 const KNOWN = new Set(['type', 'status', 'request_id', 'cursor', 'limit'])
-const STATUS = /^[A-Za-z0-9_.-]{1,32}$/
-const REQUEST_ID = /^[A-Za-z0-9._:-]{1,64}$/
+/** Longest `status` filter value (the screen's text filter uses the same cap). */
+export const STATUS_MAX = 32
+/** Longest `request_id` filter value (the screen's text filter uses the same cap). */
+export const REQUEST_ID_MAX = 64
+const STATUS = new RegExp(`^[A-Za-z0-9_.-]{1,${STATUS_MAX}}$`)
+const REQUEST_ID = new RegExp(`^[A-Za-z0-9._:-]{1,${REQUEST_ID_MAX}}$`)
 /** An entry id: a UUID (the recorder writes UUIDv7). */
 export const ENTRY_ID: RegExp = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -30,27 +35,27 @@ export const ENTRY_ID: RegExp = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
  */
 export function parseListQuery(params: URLSearchParams): ListQuery {
   for (const key of params.keys()) {
-    if (!KNOWN.has(key)) invalid('unknown parameter (use type, status, request_id, cursor, limit)')
+    if (!KNOWN.has(key)) invalid('inspector.query.unknown_parameter')
   }
   for (const key of KNOWN) {
-    if (params.getAll(key).length > 1) invalid(`${key} may be given once`)
+    if (params.getAll(key).length > 1)
+      invalid('inspector.query.repeated_parameter', { parameter: key })
   }
   const type = params.get('type') ?? undefined
-  if (type !== undefined && !isEntryType(type))
-    invalid('type must be request, query, exception, job or notification')
+  if (type !== undefined && !isEntryType(type)) invalid('inspector.query.type')
   const status = params.get('status') ?? undefined
   if (status !== undefined && !STATUS.test(status))
-    invalid('status must be 1 to 32 of A-Z a-z 0-9 _ . -')
+    invalid('inspector.query.status', { max: STATUS_MAX })
   const requestId = params.get('request_id') ?? undefined
   if (requestId !== undefined && !REQUEST_ID.test(requestId))
-    invalid('request_id must be 1 to 64 of A-Z a-z 0-9 . _ : -')
+    invalid('inspector.query.request_id', { max: REQUEST_ID_MAX })
   const cursor = params.get('cursor') ?? undefined
-  if (cursor !== undefined && !ENTRY_ID.test(cursor)) invalid('cursor must be an entry id')
+  if (cursor !== undefined && !ENTRY_ID.test(cursor)) invalid('inspector.query.cursor')
   const rawLimit = params.get('limit') ?? undefined
   let limit = DEFAULT_LIMIT
   if (rawLimit !== undefined) {
     if (!/^\d{1,3}$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > MAX_LIMIT)
-      invalid(`limit must be 1 to ${MAX_LIMIT}`)
+      invalid('inspector.query.limit', { max: MAX_LIMIT })
     limit = Number(rawLimit)
   }
   return {
@@ -62,6 +67,7 @@ export function parseListQuery(params: URLSearchParams): ListQuery {
   }
 }
 
-function invalid(message: string): never {
-  throw new InspectorError('inspector_invalid_query', message)
+/** Throw `inspector_invalid_query` with the catalog text of `key` as the detail. */
+function invalid(key: string, params: Readonly<Record<string, string | number>> = {}): never {
+  throw new InspectorError('inspector_invalid_query', inspectorMessage(key, params))
 }

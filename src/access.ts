@@ -60,6 +60,12 @@ export interface InspectorAccessContext {
   readonly ip: string | undefined
   /** The app's permission provider, when one is bound. */
   readonly permissions: PermissionProvider | undefined
+  /**
+   * Aborted when the caller stops waiting (the request is gone, or the admin screen's 250 ms
+   * check budget ran out). A gate that does I/O should pass it on, or stop when it is aborted.
+   * Absent for callers that set no deadline.
+   */
+  readonly signal?: AbortSignal
 }
 
 /**
@@ -99,10 +105,12 @@ export function permissionGate(options: PermissionGateOptions = {}): InspectorGa
   const dot = permission.indexOf('.')
   const resource = permission.slice(0, dot)
   const action = permission.slice(dot + 1)
-  return async ({ actor, permissions }) => {
+  return async ({ actor, permissions, signal }) => {
     if (actor === null || permissions === undefined) return false
     if (actor.tenantId !== undefined) return false
     if ((await permissions.can(actor, permission)).allowed !== true) return false
+    // The caller gave up (for example the screen check's budget ran out): skip the probes.
+    if (signal?.aborted === true) return false
     const probe = `zprobe${randomBytes(8).toString('hex')}`
     const [anyAction, anyResource] = await Promise.all([
       permissions.can(actor, `${resource}.${probe}`),
