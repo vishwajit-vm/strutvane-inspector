@@ -1,6 +1,6 @@
 # @strutvane/inspector
 
-> **Status: 0.1** (on npm as `@strutvane/inspector`). 0.2 (unreleased, needs framework 0.5) adds the admin screen that `@strutvane/ui` draws.
+> **Status:** released as plain 0.x on npm. 0.2 goes with `@strutvane/framework` 0.5 and adds the admin screen that `@strutvane/ui` draws; changes are listed in the [CHANGELOG](CHANGELOG.md).
 
 **Request inspector** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps, in the spirit of Laravel Telescope: while you develop (or on a staging server), see each request, the SQL it ran, the exceptions it reported, the queue jobs and the notifications it sent.
 
@@ -29,7 +29,7 @@ node strut add inspector
 node strut migrate
 ```
 
-`node strut add` installs the npm package and runs its installer in one step (`npm install @strutvane/inspector` followed by `node strut install:inspector` does the same).
+`node strut add` installs the npm package and runs its installer in one step. On framework 0.5, `npm install @strutvane/inspector` followed by `node strut install:inspector` does the same. The inspector 0.2 needs `@strutvane/framework` `^0.5.0`.
 
 The installer writes `config/inspector.ts`, the `create_inspector_entries_table` migration, `INSPECTOR_ENABLED=false` and `INSPECTOR_ALLOW_PRODUCTION=false` in `.env` and `.env.example`, and lists the provider in `bootstrap/providers.ts`. The migration creates `inspector_entries` as an internal table (`{ internal: true }`, like the framework's own tables), so `migrate` never turns it into an app resource with an API, a screen or a sidebar entry. (An app that installed 0.1.0 has the table listed under `resources` in `.strutvane/resources.json`; nothing serves it, and you can leave it: editing a migration that has already run would only show up as drift.) Then, in `.env`:
 
@@ -70,7 +70,6 @@ The inspector ships no UI code. It registers one admin screen with the framework
 - **Who sees it:** never anyone the API would refuse. The screen's check *is* the API's access rule, so with a gate only the users your gate admits see it, and in local mode it shows on your own machine without signing in. It is never shown to users acting in a tenant (entries cross tenants), to guests outside local mode, or when the inspector is off. The rule itself is never sent to the browser, and the API still checks every request.
 - **Labels** come from the `inspector.*` message catalog and are resolved in each request's locale. To reword or translate them, define the same keys in your app's catalog (`lang/<locale>/*.ts`), for example `'inspector.screen.title': 'Debug log'`. The keys are listed in `src/messages.ts`.
 - **A page already at `/inspector`:** the boot stops with `screen_path_conflict`; set `uiPath: '/tools/inspector'` (any path apart from `path`).
-- **Older framework:** without the screen registry (framework before 0.5) there is no screen; the JSON API works as before.
 
 ## The API (read-only)
 
