@@ -1,5 +1,16 @@
 # @strutvane/inspector
 
+## 0.2.1
+
+### Patch Changes
+
+- Docker mode: say why local mode doesn't open from the browser, and what to do (D-07). A published port reaches the app from the container network's gateway address, not loopback, and local mode keeps refusing it on purpose: whether that address stands for your machine alone depends on the host-side port mapping, which the container can't see (Docker Desktop, rootless Docker and Podman deliver every network client from the same gateway address). Trusting it would open the inspector to the whole network after a one-word edit of the compose file.
+  
+  - `node strut add inspector` warns in a Docker-mode app (`docker/compose.yaml` present) and names the fix: bind a gate (`permissionGate()` plus the `inspector.view` permission) and sign in.
+  - Boot logs one warning while local mode is on, `APP_ENV=local`, `STRUTVANE_IN_CONTAINER=1` and no gate is bound. `local: false` silences it.
+  - README: a "Docker mode: bind a gate" note explaining why.
+  - Regression tests: gateway and other private peers, spoofed forwarding headers, production, and the container marker never open local mode; a bound gate still admits.
+
 ## 0.2.0
 
 ### Minor Changes

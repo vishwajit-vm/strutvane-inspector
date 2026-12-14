@@ -23,6 +23,11 @@
  *      on the same machine connects from loopback but forwards a public `Host`.
  *
  *    Local mode is for your own machine only: never turn it on behind a reverse proxy or tunnel.
+ *    **No exception for Docker's gateway address**, although a published port reaches a container
+ *    from there: whether the gateway stands for the developer's machine or for the whole network
+ *    depends on the host-side port mapping, which the container can't see, and Docker Desktop,
+ *    rootless Docker and Podman deliver network clients from that same address. Docker users bind
+ *    a gate (the provider warns at boot when `STRUTVANE_IN_CONTAINER=1`).
  * 4. A gate that throws or returns anything but `true` denies (fail closed).
  *
  * @module

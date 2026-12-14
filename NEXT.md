@@ -1,5 +1,17 @@
 # NEXT: `feat/inspector-0.1` (@strutvane/inspector 0.1)
 
+## `fix/acceptance-1214` (2026-12-14, agent for the account A coordinator): 0.2.1, D-07, PR open, not merged
+
+Acceptance D-07 (Docker report 2026-12-13): in Docker mode local mode never opens from the host browser, because a published port reaches the container from the network gateway, not loopback.
+- **Decision: local mode keeps refusing the gateway.** Whether the gateway stands for the developer alone depends on the host-side port mapping (`127.0.0.1:P:P` vs `P:P`), which the container can't see; Docker Desktop, rootless Docker and Podman deliver every network client from that same gateway address, and `Host` is the client's to choose. Trusting it would fail open after a one-word compose edit. Gate = the supported way in.
+- `src/installer.ts`: warns in a Docker-mode app (`docker/compose.yaml` exists) with the reason and `permissionGate()`.
+- `src/provider.ts`: boot warning while local mode is on, `APP_ENV=local`, `STRUTVANE_IN_CONTAINER=1` and no gate bound at boot.
+- `src/access.ts` module docs, README "Docker mode: bind a gate".
+- Tests: gateway/private/IPv6/mapped peers refused with loopback Host, spoofed forwarding headers, production/staging/local:false, an IPv4 property (all non-127 peers refused), a gate still admits; end to end through the app (`STRUTVANE_IN_CONTAINER=1`, same answer as an unknown path); the boot warning and its silencers; the installer warning only with a compose file.
+- Gate (Windows, *agent-reported*): `npm run ci` exit 0, 12 files, 314 tests, coverage 96.45 / 93.59 / 98.65 / 97.3, build OK.
+- Not verified: a real Docker run (no container was started).
+- Follow-up for the lead (needs an RFC amendment, not built): an `INSPECTOR_TOKEN` bearer like `LOG_VIEWER_TOKEN` would give Docker users a way in without auth.
+
 ## `feat/admin-screens`: release-prepared as 0.2.0 (2026-12-13, agent for the account A coordinator)
 
 - Merged `origin/main` b058a1d (PR #11, fix/0.1.2; no file changes, the branch already had it). Framework 0.5.0 is on
