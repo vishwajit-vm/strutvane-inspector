@@ -267,6 +267,44 @@ describe('access (attack-style)', () => {
     }
   })
 
+  it('Docker (D-07): the API stays hidden from the container gateway, even with STRUTVANE_IN_CONTAINER=1', async () => {
+    const fixture = await inspectorApp({ env: { STRUTVANE_IN_CONTAINER: '1' } })
+    for (const ip of ['172.18.0.1', '172.17.0.1', '192.168.65.1', '172.18.0.5']) {
+      await expectSameAsUnknownPath(fixture, API, { ip, host: 'localhost:3000' })
+      await expectSameAsUnknownPath(fixture, API, {
+        ip,
+        host: 'localhost:3000',
+        headers: { 'x-forwarded-for': '127.0.0.1' },
+      })
+    }
+    // Inside the container (loopback) local mode still works.
+    expect((await fixture.call(API, { host: 'localhost:3000' })).status).toBe(200)
+    // A bound gate is the way in from the browser.
+    const gated = await inspectorApp({ env: { STRUTVANE_IN_CONTAINER: '1' }, gate: () => true })
+    expect((await gated.call(API, { ip: '172.18.0.1', host: 'localhost:3000' })).status).toBe(200)
+  })
+
+  it('Docker (D-07): warns at boot that local mode will not open from the browser', async () => {
+    const message =
+      'inspector: local mode does not open from your browser while the app runs in Docker'
+    const docker = await inspectorApp({ env: { STRUTVANE_IN_CONTAINER: '1' } })
+    expect(docker.logger.messages('warn')).toContain(message)
+    const warning = docker.logger.entries.find((entry) => entry.message === message)
+    expect(String(warning?.fields?.['hint'])).toContain('permissionGate()')
+    for (const options of [
+      {},
+      { env: { STRUTVANE_IN_CONTAINER: '0' } },
+      { env: { STRUTVANE_IN_CONTAINER: 'yes' } },
+      { env: { STRUTVANE_IN_CONTAINER: '1', APP_ENV: 'staging' } },
+      { env: { STRUTVANE_IN_CONTAINER: '1' }, settings: { enabled: true, local: false } },
+      { env: { STRUTVANE_IN_CONTAINER: '1' }, settings: { enabled: false } },
+      { env: { STRUTVANE_IN_CONTAINER: '1' }, gate: () => true },
+    ]) {
+      const fixture = await inspectorApp(options)
+      expect(fixture.logger.messages('warn')).not.toContain(message)
+    }
+  })
+
   it('hides the API outside APP_ENV=local without a gate', async () => {
     const fixture = await inspectorApp({ env: { APP_ENV: 'staging' } })
     await expectSameAsUnknownPath(fixture, API)

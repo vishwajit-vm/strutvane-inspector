@@ -35,6 +35,8 @@ import { CONFIG_PATH, CONFIG_SOURCE, MIGRATION_PATH, MIGRATION_SOURCE } from './
 const PROVIDERS_FILE = 'bootstrap/providers.ts'
 const CONFIG_INDEX_FILE = 'config/index.ts'
 const ENV_KEYS = ['INSPECTOR_ENABLED', 'INSPECTOR_ALLOW_PRODUCTION'] as const
+/** The compose file create-strutvane writes in Docker mode. */
+const COMPOSE_FILE = 'docker/compose.yaml'
 
 /**
  * The installer (see the module docs).
@@ -67,6 +69,13 @@ export const installer: DevkitInstaller = {
     ctx.log.info(
       'Set INSPECTOR_ENABLED=true in .env to record. The API is closed until you grant access: app.container.value(InspectorGateToken, permissionGate()) in a provider plus the inspector.view permission, or APP_ENV=local on localhost.',
     )
+    // Docker mode (the installer's generated compose file): say up front that local mode won't
+    // open from the browser, and why, instead of leaving the developer with a 404.
+    if (await ctx.fs.exists(COMPOSE_FILE)) {
+      ctx.log.warn(
+        `This app runs in Docker (${COMPOSE_FILE}): local mode does not open from your browser there, because Docker delivers published-port requests from its gateway address, not loopback, and the app cannot tell whether the port is published to your machine only or to your whole network. Bind a gate (permissionGate() and the inspector.view permission) and sign in.`,
+      )
+    }
     ctx.log.info(
       'To record exceptions, add exceptions.report(inspectorReporter) in withExceptions in bootstrap/app.ts.',
     )

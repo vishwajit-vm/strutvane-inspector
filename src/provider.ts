@@ -190,6 +190,7 @@ export class InspectorServiceProvider extends ServiceProvider {
       return
     }
     warnIfLocalModeLooksProxied(app, settings, logger)
+    warnIfLocalModeInContainer(app, settings, logger)
     const clock = container.make(ClockToken)
     const store = new DatabaseEntryStore(() => connection)
     const redactor = createRedactor({ extraKeys: settings.redact })
@@ -459,6 +460,43 @@ function warnIfLocalModeLooksProxied(
   logger.warn('inspector: local mode is on, but APP_URL is not a loopback address', {
     hint: 'Local mode opens the inspector without signing in on your own machine only. Never use it behind a reverse proxy or tunnel: set local: false in config/inspector.ts and bind a gate (permissionGate()).',
   })
+}
+
+/** The variable the generated `docker/compose.yaml` sets in the app container. */
+const IN_CONTAINER_ENV = 'STRUTVANE_IN_CONTAINER'
+
+/**
+ * In Docker mode (the generated `docker/compose.yaml` sets `STRUTVANE_IN_CONTAINER=1`), local
+ * mode can't open from the developer's browser, and that is on purpose: warn once at boot so the
+ * 404 isn't a mystery.
+ *
+ * **Why local mode stays closed in a container.** A published port reaches the app from the
+ * container network's gateway address, not from loopback. Accepting the gateway would hinge on
+ * how the port is published on the host, which the container can't see: with `127.0.0.1:3000:3000`
+ * (what the generated compose file writes) only the developer's machine connects, but after a
+ * one-word edit to `3000:3000`, Docker Desktop, rootless Docker and Podman deliver every
+ * client on the network from the same gateway address (they don't keep the client's address),
+ * and a `Host: localhost` header is the client's to choose. Local mode would then fail open. A
+ * gate fails closed whatever the port mapping, so the warning points there.
+ *
+ * Skipped when a gate is already bound at boot (it decides instead of local mode). A gate bound
+ * by a provider that boots later still works; the warning is then advice that no longer applies,
+ * and `local: false` silences it.
+ */
+function warnIfLocalModeInContainer(
+  app: Application,
+  settings: InspectorSettings,
+  logger: Logger,
+): void {
+  if (!settings.local || app.environment.trim().toLowerCase() !== 'local') return
+  if (app.env(IN_CONTAINER_ENV)?.trim() !== '1') return
+  if (app.container.has(InspectorGateToken)) return
+  logger.warn(
+    'inspector: local mode does not open from your browser while the app runs in Docker',
+    {
+      hint: 'Docker delivers requests to a published port from its gateway address, not loopback, so local mode refuses them (the container cannot tell whether the port is published on 127.0.0.1 only or to your whole network). Bind a gate and sign in: app.container.value(InspectorGateToken, permissionGate()) in a provider, plus the inspector.view permission. Requests made inside the container still use local mode. To silence this, set local: false in config/inspector.ts.',
+    },
+  )
 }
 
 function explicitlyEnabled(raw: unknown): boolean {

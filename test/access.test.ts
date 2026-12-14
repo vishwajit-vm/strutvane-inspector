@@ -183,6 +183,66 @@ describe('admits', () => {
     )
   })
 
+  describe('Docker (D-07): local mode never trusts a container gateway or any non-loopback peer', () => {
+    // A published port reaches a container from its network's gateway (172.17.0.1 on the default
+    // bridge, 172.18+.0.1 on compose networks, 192.168.65.x/10.0.2.x on Desktop VMs and rootless
+    // engines). Whether that address stands for the developer alone depends on the host-side port
+    // mapping, which the app can't see, so local mode refuses it whatever else the request says.
+    const gateways = ['172.17.0.1', '172.18.0.1', '172.31.0.1', '192.168.65.1', '10.0.2.2']
+    const others = [
+      '172.18.0.3',
+      '10.0.0.7',
+      '192.168.1.20',
+      'fd00::1',
+      'fe80::1',
+      '::ffff:172.18.0.1',
+    ]
+
+    it.each([...gateways, ...others])('refuses peer %s with a loopback Host', async (ip) => {
+      expect(await admits({ ...base, context: context({ ip }) })).toBe(false)
+      expect(
+        await admits({ ...base, request: req('localhost:3000'), context: context({ ip }) }),
+      ).toBe(false)
+    })
+
+    it.each(FORWARDING_HEADERS)(
+      'a spoofed %s claiming loopback never turns a gateway peer into a local one',
+      async (name) => {
+        for (const ip of gateways) {
+          const request = req('localhost', { [name]: '127.0.0.1' })
+          expect(await admits({ ...base, request, context: context({ ip }) })).toBe(false)
+        }
+      },
+    )
+
+    it('production, staging and local:false stay closed for a gateway peer too', async () => {
+      for (const ip of gateways) {
+        expect(await admits({ ...base, environment: 'production', context: context({ ip }) })).toBe(
+          false,
+        )
+        expect(await admits({ ...base, environment: 'staging', context: context({ ip }) })).toBe(
+          false,
+        )
+        expect(await admits({ ...base, local: false, context: context({ ip }) })).toBe(false)
+      }
+    })
+
+    it('any IPv4 peer outside 127/8 is refused (property)', async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.ipV4(), async (ip) => {
+          fc.pre(!ip.startsWith('127.'))
+          expect(await admits({ ...base, context: context({ ip }) })).toBe(false)
+        }),
+      )
+    })
+
+    it('a bound gate still admits a Docker user (the documented way in)', async () => {
+      expect(
+        await admits({ ...base, gate: () => true, context: context({ ip: '172.18.0.1' }) }),
+      ).toBe(true)
+    })
+  })
+
   it('local mode refuses when the app trusts proxies', async () => {
     for (const trustedProxies of [1, 2, 32])
       expect(await admits({ ...base, trustedProxies, context: context() })).toBe(false)

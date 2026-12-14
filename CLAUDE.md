@@ -12,8 +12,9 @@ A request inspector for Strutvane apps (Laravel Telescope): records requests, qu
 
 ## Status
 
-- 0.1.2 is on npm (0.1.1: internal table, README; 0.1.2: local mode checks the `Host` header). See `NEXT.md` and `RELEASE-READINESS.md`.
-- 0.2 (RFC-0016 admin screen, `meta.page`, `inspector.*` catalog, `uiPath`) is on `feat/admin-screens`; dev dependency and lockfile on the published framework 0.5.0.
+- 0.2.0 is on npm `latest` (checked 2026-12-14; 0.1.1: internal table, README; 0.1.2: local mode checks the `Host` header). See `NEXT.md` and `RELEASE-READINESS.md`.
+- 0.2.0 (RFC-0016 admin screen, `meta.page`, `inspector.*` catalog, `uiPath`) is merged on `main`; dev dependency and lockfile on the published framework 0.5.0.
+- 0.2.1 (`fix/acceptance-1214`, D-07): Docker mode keeps local mode closed on purpose (the gateway address is never trusted); installer and boot warn and point to a gate.
 - Not yet a target in strutvane-tooling's `manifest.json`: the synced files were copied verbatim from tooling `origin/main` (see NEXT.md).
 
 ## Code map
@@ -22,7 +23,7 @@ A request inspector for Strutvane apps (Laravel Telescope): records requests, qu
 |---|---|
 | `src/settings.ts` | `config/inspector.ts` validation (unknown keys refused) |
 | `src/activation.ts` | Off / on / production refused / production allowed |
-| `src/access.ts` | Deny-by-default access: same-origin only, local mode (APP_ENV=local, no trusted proxies, no forwarding headers, loopback address + host), `permissionGate()` (exact grant) |
+| `src/access.ts` | Deny-by-default access: same-origin only, local mode (APP_ENV=local, no trusted proxies, no forwarding headers, loopback address + host; never a Docker gateway), `permissionGate()` (exact grant) |
 | `src/redact.ts` | Redactor (framework key matcher + free-text patterns, size bounds); same as queue-dashboard's |
 | `src/recorder.ts` | Bounded buffer, batched writes, pruning, `withoutRecording` guard |
 | `src/store/*` | `inspector_entries` DDL and the database store (cursor paging, prune by age and count) |

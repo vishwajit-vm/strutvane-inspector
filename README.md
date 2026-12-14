@@ -18,6 +18,8 @@
 - **Closed:** nobody can read entries until your app binds a gate, except on your own machine (*local mode*): `APP_ENV=local`, a direct loopback connection, a loopback `Host` header (`localhost`, `127.0.0.1`, `[::1]`, with any port; a request without `Host` is refused), no trusted proxies (`TRUST_PROXY` 0) and no forwarding headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Via`). Browser requests from another site are refused in every mode. A caller who isn't allowed gets your app's normal 404.
 
 > **Never use local mode behind a reverse proxy or a tunnel** (nginx, Caddy, ngrok, Cloudflare Tunnel, a dev container port forward published to others): to the app, such a proxy is a loopback client. The checks above refuse the requests it forwards in the usual setups, but local mode is meant for a browser on the same machine only. Anywhere else, set `local: false` and bind a gate. When local mode is on and `APP_URL` is not a loopback address, the inspector logs a warning at boot.
+
+> **Docker mode: bind a gate.** When the app runs in the generated `docker/compose.yaml`, local mode does not open from your browser, and that is deliberate. Docker delivers requests to a published port from the container network's gateway address, not from loopback. Whether that gateway stands for your machine alone or for anyone on your network depends on how the port is published on the host (`127.0.0.1:3000:3000` or `3000:3000`), and the app inside the container can't see that: Docker Desktop, rootless Docker and Podman deliver every network client from the same gateway address, and the `Host` header is the client's to choose. Trusting the gateway would therefore open the inspector to your whole network after a one-word edit of the compose file. Instead, [grant access with a gate](#grant-access-staging-shared-servers-docker) and sign in. Requests made inside the container (which reach the app over loopback) still use local mode. `node strut add inspector` says so in Docker mode, and the inspector logs a warning at boot while local mode is on, `STRUTVANE_IN_CONTAINER=1` and no gate is bound (`local: false` silences it).
 - **Keeps paths generic:** requests are stored under their route template (`/reset-password/:token`); for unmatched paths and error messages, segments that look like opaque values are masked, and `Referer` / `Origin` keep only the origin. Hand-written SQL string literals become `?`.
 - **Redacted at record time:** sensitive keys (`password`, `token`, …, plus your `redact` list), secrets in free text (Bearer tokens, URL credentials, JWTs), credential headers (`authorization`, `cookie`, …: never kept), no request or response bodies, no SQL bindings, no client IPs.
 - **Bounded:** entries are kept `retentionHours` (24) and at most `maxEntries` (10,000); memory is bounded too.
@@ -52,7 +54,7 @@ import { inspectorReporter } from '@strutvane/inspector/provider'
 
 The reporter does nothing while the inspector is off, and never stops the framework's own error logging.
 
-### Grant access (staging, shared servers)
+### Grant access (staging, shared servers, Docker)
 
 ```ts
 // app/providers/app.provider.ts

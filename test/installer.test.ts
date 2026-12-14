@@ -121,6 +121,25 @@ describe('installer', () => {
     expect(installerDefault).toBe(installer)
   })
 
+  it('Docker mode (D-07): says local mode will not open from the browser and to bind a gate', async () => {
+    const text = (messages: readonly { message: string }[]) =>
+      messages.map((message) => message.message).join('\n')
+    const plain = skeleton()
+    expect(text((await runInstaller(installer, { projectRoot: plain })).messages)).not.toContain(
+      'runs in Docker',
+    )
+    const docker = skeleton()
+    mkdirSync(join(docker, 'docker'), { recursive: true })
+    writeFileSync(join(docker, 'docker', 'compose.yaml'), 'services: {}\n')
+    const result = await runInstaller(installer, { projectRoot: docker })
+    const warning = result.messages.find(
+      (message) => message.level === 'warn' && message.message.includes('runs in Docker'),
+    )
+    expect(warning?.message).toContain('gateway address')
+    expect(warning?.message).toContain('permissionGate()')
+    expect(result.committed).toBe(true)
+  })
+
   it('is idempotent (a second run changes nothing) and keeps an existing config', async () => {
     const root = skeleton()
     await checkIdempotent(installer, { projectRoot: root })
