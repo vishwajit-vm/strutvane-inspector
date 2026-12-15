@@ -70,6 +70,12 @@ import { createRedactor, type Redactor } from './redact.ts'
 import { INSPECTOR_PACKAGE, inspectorScreenRegistration } from './screen.ts'
 import { CONFIG_KEY, type InspectorSettings, resolveSettings } from './settings.ts'
 import { DatabaseEntryStore } from './store/store.ts'
+import {
+  resolveTokenAccess,
+  TOKEN_ENV_KEY,
+  type TokenAccess,
+  type TokenOffReason,
+} from './token-access.ts'
 import { exceptionEntry, inspectorReporter, setExceptionSink } from './watchers/exception.ts'
 import { jobEntry } from './watchers/job.ts'
 import { NOTIFICATION_EVENTS, notificationEntry } from './watchers/notification.ts'
@@ -189,9 +195,19 @@ export class InspectorServiceProvider extends ServiceProvider {
       })
       return
     }
-    warnIfLocalModeLooksProxied(app, settings, logger)
-    warnIfLocalModeInContainer(app, settings, logger)
     const clock = container.make(ClockToken)
+    // Token access (RFC-0026) is decided once: a short token set in config/inspector.ts stops the
+    // boot here, a short one from .env is ignored with a warning (fail closed).
+    const token = resolveTokenAccess(
+      settings,
+      app.environment,
+      app.env(TOKEN_ENV_KEY),
+      logger,
+      () => clock.now(),
+    )
+    const appUrl = readAppUrl(app)
+    warnIfLocalModeLooksProxied(app, settings, logger)
+    explainDockerAccess(app, settings, logger, token, appUrl)
     const store = new DatabaseEntryStore(() => connection)
     const redactor = createRedactor({ extraKeys: settings.redact })
     // High-volume entries (requests, queries, jobs, notifications) get tight shape bounds, so a
@@ -231,6 +247,9 @@ export class InspectorServiceProvider extends ServiceProvider {
       environment: app.environment,
       trustedProxies,
       logger,
+      ...(token.access === undefined ? {} : { token: token.access }),
+      ...(appUrl === undefined ? {} : { appUrl }),
+      now: () => clock.now(),
     })
     this.#handler = handler
     this.#registerScreen(app, settings, handler, trustedProxies, logger)
@@ -465,10 +484,18 @@ function warnIfLocalModeLooksProxied(
 /** The variable the generated `docker/compose.yaml` sets in the app container. */
 const IN_CONTAINER_ENV = 'STRUTVANE_IN_CONTAINER'
 
+/** `APP_URL` from `config('app.url')` or the environment, when set. */
+function readAppUrl(app: Application): string | undefined {
+  const configured: unknown = app.configRepository.has('app.url')
+    ? app.configRepository.get('app.url')
+    : app.env('APP_URL')
+  return typeof configured === 'string' && configured.trim() !== '' ? configured.trim() : undefined
+}
+
 /**
  * In Docker mode (the generated `docker/compose.yaml` sets `STRUTVANE_IN_CONTAINER=1`), local
- * mode can't open from the developer's browser, and that is on purpose: warn once at boot so the
- * 404 isn't a mystery.
+ * mode can't open from the developer's browser, and that is on purpose: say once at boot how to
+ * get in, so the 404 isn't a mystery (RFC-0026 §7).
  *
  * **Why local mode stays closed in a container.** A published port reaches the app from the
  * container network's gateway address, not from loopback. Accepting the gateway would hinge on
@@ -476,25 +503,49 @@ const IN_CONTAINER_ENV = 'STRUTVANE_IN_CONTAINER'
  * (what the generated compose file writes) only the developer's machine connects, but after a
  * one-word edit to `3000:3000`, Docker Desktop, rootless Docker and Podman deliver every
  * client on the network from the same gateway address (they don't keep the client's address),
- * and a `Host: localhost` header is the client's to choose. Local mode would then fail open. A
- * gate fails closed whatever the port mapping, so the warning points there.
+ * and a `Host: localhost` header is the client's to choose. Local mode would then fail open. The
+ * token (RFC-0026) and a gate fail closed whatever the port mapping, so the message points there.
  *
- * Skipped when a gate is already bound at boot (it decides instead of local mode). A gate bound
- * by a provider that boots later still works; the warning is then advice that no longer applies,
- * and `local: false` silences it.
+ * - Token access possible (a token, `APP_ENV` listed, no gate bound at boot): one `info` line
+ *   with the sign-in address. The value is never printed.
+ * - Otherwise: the warning, naming `node strut inspector:token` when the token is the missing
+ *   piece.
+ *
+ * Skipped when a gate is already bound at boot (it decides instead). `local: false` silences the
+ * warning.
  */
-function warnIfLocalModeInContainer(
+function explainDockerAccess(
   app: Application,
   settings: InspectorSettings,
   logger: Logger,
+  token: { readonly access: TokenAccess | undefined; readonly off?: TokenOffReason },
+  appUrl: string | undefined,
 ): void {
-  if (!settings.local || app.environment.trim().toLowerCase() !== 'local') return
+  if (app.environment.trim().toLowerCase() !== 'local') return
   if (app.env(IN_CONTAINER_ENV)?.trim() !== '1') return
   if (app.container.has(InspectorGateToken)) return
+  if (token.access !== undefined) {
+    const origin =
+      appUrl !== undefined && URL.canParse(appUrl)
+        ? new URL(appUrl).origin
+        : 'http://localhost:<port>'
+    logger.info(
+      `inspector: open ${origin}${settings.path}/login and paste ${TOKEN_ENV_KEY} from .env`,
+      {
+        hint: 'Scripts send it as "Authorization: Bearer <token>". node strut inspector:token makes a new one.',
+      },
+    )
+    return
+  }
+  if (!settings.local) return
+  const tokenHint =
+    token.off === 'environment'
+      ? ` ${TOKEN_ENV_KEY} is set, but token.environments in config/inspector.ts does not list APP_ENV.`
+      : ` Or set ${TOKEN_ENV_KEY} (node strut inspector:token writes one to .env) and sign in at ${settings.path}/login.`
   logger.warn(
     'inspector: local mode does not open from your browser while the app runs in Docker',
     {
-      hint: 'Docker delivers requests to a published port from its gateway address, not loopback, so local mode refuses them (the container cannot tell whether the port is published on 127.0.0.1 only or to your whole network). Bind a gate and sign in: app.container.value(InspectorGateToken, permissionGate()) in a provider, plus the inspector.view permission. Requests made inside the container still use local mode. To silence this, set local: false in config/inspector.ts.',
+      hint: `Docker delivers requests to a published port from its gateway address, not loopback, so local mode refuses them (the container cannot tell whether the port is published on 127.0.0.1 only or to your whole network). Bind a gate and sign in: app.container.value(InspectorGateToken, permissionGate()) in a provider, plus the inspector.view permission.${tokenHint} To silence this, set local: false in config/inspector.ts.`,
     },
   )
 }

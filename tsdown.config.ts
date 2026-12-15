@@ -5,6 +5,7 @@ export default defineConfig({
     index: 'src/index.ts',
     provider: 'src/provider.ts',
     installer: 'src/installer.ts',
+    commands: 'src/commands.ts',
   },
   format: 'esm',
   platform: 'node',

@@ -10,6 +10,7 @@
  * @module
  */
 import { InspectorError } from './errors.ts'
+import { readTokenConfig, type ToolTokenConfig } from './token/config.ts'
 
 /** The config key (`config('inspector')`). */
 export const CONFIG_KEY = 'inspector'
@@ -55,6 +56,12 @@ export interface InspectorSettings {
   readonly uiPath: string
   /** Open on a loopback socket while `APP_ENV=local` and no gate is bound. Default `true`. */
   readonly local: boolean
+  /**
+   * Token access (RFC-0026): `environments` where `INSPECTOR_TOKEN` may open the API (default
+   * `['local']`), and an optional `value` set in the config file itself (normally the token comes
+   * from `.env` through `app.env()`, so `config:cache` never writes it to disk).
+   */
+  readonly token: ToolTokenConfig
   readonly record: RecordSettings
   /** Record requests no route matched that answered 404 (scans, typos). Default false. */
   readonly recordUnmatched: boolean
@@ -86,6 +93,7 @@ const DEFAULTS: InspectorSettings = Object.freeze({
   path: DEFAULT_PATH,
   uiPath: DEFAULT_UI_PATH,
   local: true,
+  token: Object.freeze({ value: undefined, environments: undefined }),
   record: Object.freeze({
     requests: true,
     queries: true,
@@ -121,6 +129,7 @@ const KNOWN = new Set<string>([
   'path',
   'uiPath',
   'local',
+  'token',
   'record',
   'recordUnmatched',
   'ignorePaths',
@@ -178,6 +187,7 @@ export function resolveSettings(raw: unknown): InspectorSettings {
     path,
     uiPath,
     local: bool(input, 'local', DEFAULTS.local),
+    token: Object.freeze(readTokenConfig(input['token'], fail)),
     record: record(input['record']),
     recordUnmatched: bool(input, 'recordUnmatched', DEFAULTS.recordUnmatched),
     ...ranges,

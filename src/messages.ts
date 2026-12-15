@@ -72,6 +72,24 @@ export const INSPECTOR_MESSAGES: Readonly<Record<string, string>> = Object.freez
   'inspector.problem.inspector_internal_error.title': 'The inspector failed',
   'inspector.problem.inspector_internal_error.hint':
     'The app log has the details (module inspector).',
+  'inspector.problem.inspector_rate_limited.title': 'Too many wrong tokens',
+  'inspector.problem.inspector_rate_limited.hint':
+    'Wait for the time in Retry-After, then send INSPECTOR_TOKEN from .env again.',
+  'inspector.problem.inspector_csrf_failed.title': 'Missing or invalid CSRF token',
+  'inspector.problem.inspector_csrf_failed.hint':
+    'Send the request from the app itself with the X-CSRF-Token header that GET /api/session returns.',
+  'inspector.problem.inspector_unsupported_media_type.title': 'Unsupported media type',
+  'inspector.problem.inspector_unsupported_media_type.hint':
+    'Send application/x-www-form-urlencoded or application/json.',
+  'inspector.problem.inspector_payload_too_large.title': 'Request body too large',
+  'inspector.problem.inspector_payload_too_large.hint': 'Send only the token (at most 4 KB).',
+  // The token sign-in form (RFC-0026 §2). Never includes the token.
+  'inspector.login.title': 'Inspector: sign in with a token',
+  'inspector.login.label': 'Token',
+  'inspector.login.help':
+    'Paste INSPECTOR_TOKEN from the .env file (node strut inspector:token makes a new one).',
+  'inspector.login.submit': 'Open the inspector',
+  'inspector.login.error': 'That token is not right, or it is missing.',
   // `detail` of 400 inspector_invalid_query, one per rule (never echoing the value sent).
   'inspector.query.unknown_parameter':
     'unknown parameter (use type, status, request_id, cursor, limit)',

@@ -30,8 +30,10 @@ export const CONFIG_SOURCE: string = `// The inspector (@strutvane/inspector): r
 // It is OFF unless INSPECTOR_ENABLED=true, and it refuses to run with APP_ENV=production unless
 // INSPECTOR_ALLOW_PRODUCTION=true as well. The API at /_strutvane/inspector/api/entries is CLOSED
 // until your app grants access: bind a gate in a provider
-// (app.container.value(InspectorGateToken, permissionGate())) and grant inspector.view, or open it
-// on your own machine with APP_ENV=local (loopback only).
+// (app.container.value(InspectorGateToken, permissionGate())) and grant inspector.view, open it
+// on your own machine with APP_ENV=local (loopback only), or use INSPECTOR_TOKEN from .env
+// (Docker too): /_strutvane/inspector/login, or "Authorization: Bearer <token>". A bound gate
+// always wins over the token. node strut inspector:token writes a new token.
 //
 // To record exceptions too, add the reporter in bootstrap/app.ts:
 //   .withExceptions((exceptions) => { exceptions.report(inspectorReporter) })
@@ -46,6 +48,11 @@ export default defineConfig((env) => ({
   uiPath: '/inspector',
   /** Open on localhost, without a gate, while APP_ENV=local (never in production, never behind a proxy or tunnel). */
   local: true,
+  /**
+   * INSPECTOR_TOKEN (read from .env, never written here) opens the API only in these APP_ENVs.
+   * Add 'staging' only for a staging app without sign-in; never add 'production' lightly.
+   */
+  token: { environments: ['local'] },
   record: { requests: true, queries: true, exceptions: true, jobs: true, notifications: true },
   /** Queries at least this slow (ms) are flagged "slow". */
   slowQueryMs: 100,

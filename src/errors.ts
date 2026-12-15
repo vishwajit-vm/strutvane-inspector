@@ -23,6 +23,10 @@ export type InspectorErrorCode =
   | 'inspector_method_not_allowed'
   | 'inspector_unavailable'
   | 'inspector_internal_error'
+  | 'inspector_rate_limited'
+  | 'inspector_csrf_failed'
+  | 'inspector_unsupported_media_type'
+  | 'inspector_payload_too_large'
 
 /** One catalog entry: the HTTP status, the title and how to fix it. */
 export interface InspectorProblem {
@@ -39,6 +43,10 @@ const STATUS: Readonly<Record<InspectorErrorCode, number>> = Object.freeze({
   inspector_method_not_allowed: 405,
   inspector_unavailable: 503,
   inspector_internal_error: 500,
+  inspector_rate_limited: 429,
+  inspector_csrf_failed: 403,
+  inspector_unsupported_media_type: 415,
+  inspector_payload_too_large: 413,
 })
 
 /**

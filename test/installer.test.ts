@@ -121,7 +121,7 @@ describe('installer', () => {
     expect(installerDefault).toBe(installer)
   })
 
-  it('Docker mode (D-07): says local mode will not open from the browser and to bind a gate', async () => {
+  it('Docker mode (D-07, RFC-0026): says local mode will not open and points to the token', async () => {
     const text = (messages: readonly { message: string }[]) =>
       messages.map((message) => message.message).join('\n')
     const plain = skeleton()
@@ -132,12 +132,26 @@ describe('installer', () => {
     mkdirSync(join(docker, 'docker'), { recursive: true })
     writeFileSync(join(docker, 'docker', 'compose.yaml'), 'services: {}\n')
     const result = await runInstaller(installer, { projectRoot: docker })
-    const warning = result.messages.find(
-      (message) => message.level === 'warn' && message.message.includes('runs in Docker'),
-    )
-    expect(warning?.message).toContain('gateway address')
-    expect(warning?.message).toContain('permissionGate()')
+    const note = result.messages.find((message) => message.message.includes('runs in Docker'))
+    expect(note?.message).toContain('gateway address')
+    expect(note?.message).toContain('INSPECTOR_TOKEN at /_strutvane/inspector/login')
+    expect(note?.message).toContain('bind a gate')
     expect(result.committed).toBe(true)
+  })
+
+  it('generates INSPECTOR_TOKEN into .env only, never prints it, never replaces it', async () => {
+    const root = skeleton()
+    const result = await runInstaller(installer, { projectRoot: root })
+    const token = /^INSPECTOR_TOKEN=(.*)$/m.exec(read(root, '.env'))?.[1] ?? ''
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(read(root, '.env.example')).toMatch(/^INSPECTOR_TOKEN=$/m)
+    expect(read(root, '.env.example')).not.toContain(token)
+    const said = result.messages.map((message) => message.message).join('\n')
+    expect(said).not.toContain(token)
+    expect(said).toContain('INSPECTOR_TOKEN')
+    expect(result.diff).not.toContain(token)
+    await runInstaller(installer, { projectRoot: root })
+    expect(/^INSPECTOR_TOKEN=(.*)$/m.exec(read(root, '.env'))?.[1]).toBe(token)
   })
 
   it('is idempotent (a second run changes nothing) and keeps an existing config', async () => {
