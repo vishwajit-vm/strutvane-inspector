@@ -1,5 +1,15 @@
 # NEXT: `feat/inspector-0.1` (@strutvane/inspector 0.1)
 
+## `feat/access-token` (2026-12-15, agent for the account A coordinator): 0.3.0, RFC-0026, PR open, not merged
+
+Depends on RFC-0026 acceptance (hub PR #60, draft); defaults are provisional (`token.environments` default `['local']`).
+- **Done:** `src/token/*` (constant-time compare over SHA-256 digests, bearer parsing, signed session cookies with a per-sign-in nonce and a session-derived CSRF token, cookie flags, a bounded per-address failure limiter, sign-in host and same-origin rules, the `token` setting, `.env` rotation through the devkit, the `inspector:token` command), `src/token-access.ts`, handler routes `/login`, `/logout`, `/api/session`, provider wiring (token via `app.env`, Docker boot line), installer (`secret: true`), config stub, README, changeset (minor).
+- **Tests:** `test/token-access.test.ts` (attack list: missing/wrong/short/prefix tokens, `?token=`, cross-site, login CSRF, logout CSRF incl. another session's token, expired/rotated/foreign cookies, brute force 429, environments, production warning, gate wins, inspector off, logs/entries/responses scanned for the token incl. malformed JSON), `test/token-unit.test.ts` (fuzzed cookie/bearer parsers), `test/token-compare.test.ts` (structural constant-time proof), `test/commands.test.ts` (real CLI runner, `--show` refusal).
+- **Not here (framework follow-ups):** devkit `replaceEnvSecret`, a core `compareSecret`/`toolSession`, the shared rate-limit store, `doctor` token status, local mode inside the container (the request URL carries the bind address `0.0.0.0`).
+- **Security review (2026-12-15, security-reviewer agent):** no critical/high. Fixed before the PR: `Secure` also when `APP_URL` is https (TLS-terminating proxy), the failure limiter keys IPv6 by /64 (IPv4-mapped as IPv4) and has a global ceiling (100 a minute), the rotation command warns when the shell environment overrides `.env` and no longer claims an immediate sign-out, a token in `config/inspector.ts` warns (config:cache). RFC wording to amend (lead): §3 "a valid bearer is never blocked" (the code blocks every new bearer presentation while over the limit, which avoids a 200-vs-429 oracle; existing cookie sessions keep working), §3 "the answer clears a stale cookie" (only `GET /login` does, because a refusal must be the app's byte-identical 404), and whether the 429 on API paths should be a 404 (it reveals the tool after 10 wrong bearers).
+- **How to verify:** `npm ci`, `npm run ci`; Docker proof in `packages/_work/_acceptance/ACCEPTANCE-2026-12-15-tokens.md`.
+
+
 ## `fix/acceptance-1214` (2026-12-14, agent for the account A coordinator): 0.2.1, D-07, PR open, not merged
 
 Acceptance D-07 (Docker report 2026-12-13): in Docker mode local mode never opens from the host browser, because a published port reaches the container from the network gateway, not loopback.

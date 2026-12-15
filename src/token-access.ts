@@ -97,6 +97,10 @@ export function resolveTokenAccess(
   const environments = settings.token.environments ?? DEFAULT_TOKEN_ENVIRONMENTS
   if (!tokenEnvironmentAllows(environments, environment))
     return { access: undefined, off: 'environment' }
+  if (resolved.source === 'config')
+    logger.warn('inspector: the token is written in config/inspector.ts (token.value)', {
+      hint: 'node strut config:cache writes the config tree to disk. Keep the token in .env as INSPECTOR_TOKEN and remove token.value.',
+    })
   if (environment.trim().toLowerCase() === 'production') {
     logger.warn(
       'inspector: INSPECTOR_TOKEN opens the inspector in production (token.environments)',

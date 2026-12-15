@@ -185,7 +185,7 @@ export function createInspectorHandler(options: InspectorHandlerOptions): Inspec
     context: InspectorAccessContext,
   ): Promise<Response | undefined> => {
     if (!signInOffered(request) || access === undefined) return undefined
-    const secure = isHttps(request)
+    const secure = isHttps(request, options.appUrl)
     if (request.method === 'GET' || request.method === 'HEAD') {
       // A cookie that no longer verifies (rotation, expiry) is cleared here, where the developer
       // lands to sign in again.
@@ -251,7 +251,7 @@ export function createInspectorHandler(options: InspectorHandlerOptions): Inspec
       status: 204,
       headers: {
         'cache-control': 'no-store',
-        'set-cookie': clearSessionCookie(SESSION_COOKIE, prefix, isHttps(request)),
+        'set-cookie': clearSessionCookie(SESSION_COOKIE, prefix, isHttps(request, options.appUrl)),
       },
     })
   }

@@ -465,6 +465,7 @@ describe('token length (RFC-0026 §1)', () => {
     const token = newToken()
     const fixture = await app(undefined, { settings: { enabled: true, token: { value: token } } })
     expect((await fixture.call(ENTRIES, bearer(token))).status).toBe(200)
+    expect(fixture.logger.messages('warn').join('\n')).toContain('written in config/inspector.ts')
   })
 })
 
