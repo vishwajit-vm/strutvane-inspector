@@ -141,7 +141,9 @@ describe('cookies', () => {
       'sv_inspector_session=v; Path=/_strutvane/inspector; Max-Age=28800; HttpOnly; SameSite=Strict',
     )
     expect(sessionCookie('n', 'v', '/p', true)).toMatch(/; Secure$/)
-    expect(clearSessionCookie('n', '/p', false)).toBe('n=; Path=/p; Max-Age=0; HttpOnly; SameSite=Strict')
+    expect(clearSessionCookie('n', '/p', false)).toBe(
+      'n=; Path=/p; Max-Age=0; HttpOnly; SameSite=Strict',
+    )
     expect(isHttps(new Request('https://shop.test/'))).toBe(true)
     expect(isHttps(new Request('http://shop.test/'))).toBe(false)
   })
@@ -226,12 +228,12 @@ describe('sign-in host and same-origin rules', () => {
     expect(sameOrigin(at('x', { origin: 'https://shop.test' }), 'https://shop.test/')).toBe(true)
     expect(sameOrigin(at('localhost:3002', { origin: 'http://evil.test' }), undefined)).toBe(false)
     expect(sameOrigin(at('localhost:3002', { origin: 'null' }), undefined)).toBe(false)
-    expect(
-      sameOrigin(at('localhost:3002', { 'sec-fetch-site': 'cross-site' }), undefined),
-    ).toBe(false)
-    expect(
-      sameOrigin(at('localhost:3002', { 'sec-fetch-site': 'same-site' }), undefined),
-    ).toBe(false)
+    expect(sameOrigin(at('localhost:3002', { 'sec-fetch-site': 'cross-site' }), undefined)).toBe(
+      false,
+    )
+    expect(sameOrigin(at('localhost:3002', { 'sec-fetch-site': 'same-site' }), undefined)).toBe(
+      false,
+    )
   })
 })
 
