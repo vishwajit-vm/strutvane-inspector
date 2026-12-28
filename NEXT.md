@@ -1,3 +1,9 @@
+## `fix/test-cleanup` (2026-12-15): test runs leave nothing behind (PR open, not merged)
+
+- Done: `test/support/run-hygiene.ts` is the first `globalSetup`: per-run temp root (`inspector-run-*`), removed at teardown, the run fails if a test leaked into it, killed runs' roots swept next time. Unit tests in `test/run-hygiene.test.ts`. Test-only, no changeset.
+- Proof: `npm run ci` 321 passed; leftover `inspector-*` temp folders 0 before / 0 after.
+- Next: merge after the coordinator's 3x gate. The same file is copied into the other repos (only `PREFIX` differs); a tooling-synced copy would be the long-term home.
+
 # NEXT: `feat/inspector-0.1` (@strutvane/inspector 0.1)
 
 ## `fix/acceptance-1214` (2026-12-14, agent for the account A coordinator): 0.2.1, D-07, PR open, not merged
