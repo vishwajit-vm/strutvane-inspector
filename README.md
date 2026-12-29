@@ -1,5 +1,9 @@
 # @strutvane/inspector
 
+[![npm](https://img.shields.io/npm/v/@strutvane/inspector)](https://www.npmjs.com/package/@strutvane/inspector)
+
+**npm:** [`@strutvane/inspector`](https://www.npmjs.com/package/@strutvane/inspector) · **Changelog:** [CHANGELOG.md](CHANGELOG.md) · **Docs:** [strutvane-docs.vercel.app](https://strutvane-docs.vercel.app/)
+
 > **Status:** released as plain 0.x on npm. 0.2 goes with `@strutvane/framework` 0.5 and adds the admin screen that `@strutvane/ui` draws; changes are listed in the [CHANGELOG](CHANGELOG.md).
 
 **Request inspector** for [Strutvane](https://github.com/vishwajit-vm/strutvane) apps, in the spirit of Laravel Telescope: while you develop (or on a staging server), see each request, the SQL it ran, the exceptions it reported, the queue jobs and the notifications it sent.
