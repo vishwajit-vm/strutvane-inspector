@@ -67,7 +67,15 @@ import { InspectorGateToken, permissionGate } from '@strutvane/inspector/provide
 app.container.value(InspectorGateToken, permissionGate())
 ```
 
-`permissionGate()` admits a signed-in **platform** user (not a tenant user: entries cross tenants) whom your permission provider (for example `@strutvane/auth`) grants exactly `inspector.view`. Wildcard grants (`*`, `inspector.*`, `*.view`) are not enough: grant the permission by name to the people who should see debug data. Any function `({ actor, ip, permissions, signal }) => boolean | Promise<boolean>` works as a gate; only `true` admits, and a gate that throws denies. `signal` is aborted when the caller stops waiting (the request ended, or the admin screen's 250 ms check ran out): pass it to any I/O your gate does.
+`permissionGate()` admits a signed-in **platform** user (not a tenant user: entries cross tenants) whom your permission provider (for example `@strutvane/auth`) grants exactly `inspector.view`. Wildcard grants (`*`, `inspector.*`, `*.view`) are not enough: grant the permission by name to the people who should see debug data. A platform admin whose role holds `*` (the generated `admin` role does) is admitted once `inspector` is also in `wildcardExclude` in `config/auth.ts`, so that `*` no longer reaches it and only the grant by name does:
+
+```ts
+// config/auth.ts
+wildcardExclude: [/* … */ 'inspector'],
+roles: { admin: { scope: 'global', permissions: ['*', 'inspector.view'] } },
+```
+
+Teams apps: the `inspector_entries` table is shared bookkeeping (`{ internal: true, global: true }`), because entries cover every team and only platform actors may read them. Any function `({ actor, ip, permissions, signal }) => boolean | Promise<boolean>` works as a gate; only `true` admits, and a gate that throws denies. `signal` is aborted when the caller stops waiting (the request ended, or the admin screen's 250 ms check ran out): pass it to any I/O your gate does.
 
 ## The admin screen (`@strutvane/ui`)
 

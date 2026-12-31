@@ -372,6 +372,57 @@ describe('permissionGate: exact grants only', () => {
       ),
     ).toBe(true)
   })
+
+  /**
+   * `@strutvane/auth`'s semantics: resources in `wildcardExclude` are reached by no resource
+   * wildcard (`*`, `*.view`), only by exact grants (its `roles.ts` `wildcardReaches`).
+   */
+  const withExclusions = (
+    patterns: readonly string[],
+    excluded: readonly string[],
+  ): PermissionProvider => ({
+    async can(_actor, permission) {
+      const [resource = '', action = ''] = permission.split('.')
+      const allowed = patterns.some((pattern) => {
+        const [r, a] = pattern === '*' ? ['*', '*'] : pattern.split('.')
+        if (a !== '*' && a !== action) return false
+        return r === '*' ? !excluded.includes(resource) : r === resource
+      })
+      return { allowed, reason: allowed ? 'allow:test' : 'default-deny' }
+    },
+    async filterFor() {
+      throw new Error('not used')
+    },
+  })
+
+  it('admits a platform admin holding * when inspector is excluded from wildcards and granted by name (#19)', async () => {
+    // The generated app's admin role holds '*'; before 0.2.2 the random-resource probe matched
+    // that '*' and the gate refused the admin whatever was granted by name.
+    const gate = permissionGate()
+    expect(
+      await gate(
+        context({
+          actor: ACTORS.operator,
+          permissions: withExclusions(['*', 'inspector.view'], ['inspector']),
+        }),
+      ),
+    ).toBe(true)
+  })
+
+  it.each([
+    ['* with inspector not excluded (the grant may come from *)', ['*', 'inspector.view'], []],
+    ['*.view with inspector not excluded', ['*.view'], []],
+    ['* excluded, inspector not granted by name', ['*'], ['inspector']],
+    ['*.view excluded, inspector not granted by name', ['*.view'], ['inspector']],
+    ['*.view and an exact grant (can not be told apart)', ['*.view', 'inspector.view'], []],
+  ] as const)('still refuses %s', async (_name, patterns, excluded) => {
+    const gate = permissionGate()
+    expect(
+      await gate(
+        context({ actor: ACTORS.operator, permissions: withExclusions(patterns, excluded) }),
+      ),
+    ).toBe(false)
+  })
 })
 
 describe('decideActivation: development environments only', () => {
