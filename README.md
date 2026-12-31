@@ -11,7 +11,7 @@
 | | |
 |---|---|
 | Package | [`@strutvane/inspector`](https://www.npmjs.com/package/@strutvane/inspector) |
-| Needs | `@strutvane/framework` `^0.5.0` (peer) and a database connection |
+| Needs | `@strutvane/framework` `^0.5.0 || ^0.6.0` (peer) and a database connection |
 | Docs | https://strutvane-docs.vercel.app/ |
 | License | MIT |
 
@@ -35,7 +35,7 @@ node strut add inspector
 node strut migrate
 ```
 
-`node strut add` installs the npm package and runs its installer in one step. On framework 0.5, `npm install @strutvane/inspector` followed by `node strut install:inspector` does the same. The inspector 0.2 needs `@strutvane/framework` `^0.5.0`.
+`node strut add` installs the npm package and runs its installer in one step. On framework 0.5, `npm install @strutvane/inspector` followed by `node strut install:inspector` does the same. The inspector 0.2 needs `@strutvane/framework` `^0.5.0 || ^0.6.0`.
 
 The installer writes `config/inspector.ts`, the `create_inspector_entries_table` migration, `INSPECTOR_ENABLED=false` and `INSPECTOR_ALLOW_PRODUCTION=false` in `.env` and `.env.example`, and lists the provider in `bootstrap/providers.ts`. The migration creates `inspector_entries` as an internal table (`{ internal: true }`, like the framework's own tables), so `migrate` never turns it into an app resource with an API, a screen or a sidebar entry. (An app that installed 0.1.0 has the table listed under `resources` in `.strutvane/resources.json`; nothing serves it, and you can leave it: editing a migration that has already run would only show up as drift.) Then, in `.env`:
 
