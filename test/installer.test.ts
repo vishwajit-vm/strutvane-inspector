@@ -89,9 +89,9 @@ async function createdTables(): Promise<{ table: string; options: unknown }[]> {
 }
 
 describe('installer', () => {
-  it('creates inspector_entries as an internal table, never an app resource (J-11)', async () => {
+  it('creates inspector_entries internal (J-11) and global (teams apps, #19)', async () => {
     expect(await createdTables()).toEqual([
-      { table: 'inspector_entries', options: { internal: true } },
+      { table: 'inspector_entries', options: { internal: true, global: true } },
     ])
   })
 

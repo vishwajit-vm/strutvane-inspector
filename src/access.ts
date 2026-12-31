@@ -98,9 +98,11 @@ export interface PermissionGateOptions {
  * permission provider nobody is admitted.
  *
  * **Why exact:** an administrator role often holds `*` (or `inspector.*`, `*.view`). Debug data
- * should be granted on purpose, so the gate also asks for two permissions nobody can have been
- * granted by name (a random action on the resource, and the action on a random resource); if
- * either is allowed, the grant is a wildcard and the gate refuses.
+ * should be granted on purpose, so the gate also asks for permissions nobody can have been
+ * granted by name (a random action on the resource, the action on a random resource, and a random
+ * action on a random resource) and refuses when a wildcard reaches the permission. An actor that
+ * holds `*` is admitted only when `*` does not reach the resource (the app lists it in
+ * `wildcardExclude`), so the grant came by name (see `grantIsExact`).
  *
  * @example
  * app.container.value(InspectorGateToken, permissionGate())
@@ -117,12 +119,39 @@ export function permissionGate(options: PermissionGateOptions = {}): InspectorGa
     // The caller gave up (for example the screen check's budget ran out): skip the probes.
     if (signal?.aborted === true) return false
     const probe = `zprobe${randomBytes(8).toString('hex')}`
-    const [anyAction, anyResource] = await Promise.all([
+    const other = `zprobe${randomBytes(8).toString('hex')}`
+    const [anyAction, anyResource, anything] = await Promise.all([
       permissions.can(actor, `${resource}.${probe}`),
       permissions.can(actor, `${probe}.${action}`),
+      permissions.can(actor, `${probe}.${other}`),
     ])
-    return anyAction.allowed !== true && anyResource.allowed !== true
+    return grantIsExact(
+      anyAction.allowed === true,
+      anyResource.allowed === true,
+      anything.allowed === true,
+    )
   }
+}
+
+/**
+ * Read the three probes of {@link permissionGate}, for an actor already allowed the permission
+ * (`<resource>.<action>`):
+ *
+ * - `<resource>.<random>` allowed: a wildcard reaches the resource (`*`, `<resource>.*`). Refuse.
+ * - `<random>.<action>` allowed but `<random>.<random>` refused: an action wildcard over every
+ *   resource (`*.view`). Refuse.
+ * - `<random>.<action>` and `<random>.<random>` both allowed, while `<resource>.<random>` is
+ *   refused: the actor holds `*`, and `*` does not reach this resource, so the app keeps the
+ *   resource out of wildcards (`@strutvane/auth`'s `wildcardExclude`, which keeps it out of every
+ *   resource wildcard, `*.view` included). The permission was then granted by name. Admit. Before
+ *   0.2.2 this case was refused, so a platform admin holding `*` could never be admitted, even
+ *   with `inspector.view` granted by name and `inspector` excluded from wildcards (inspector#19).
+ * - Neither allowed: no wildcard is involved. Admit.
+ */
+function grantIsExact(anyAction: boolean, anyResource: boolean, anything: boolean): boolean {
+  if (anyAction) return false
+  if (anyResource && !anything) return false
+  return true
 }
 
 /**

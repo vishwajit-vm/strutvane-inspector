@@ -30,7 +30,8 @@ export const CONFIG_SOURCE: string = `// The inspector (@strutvane/inspector): r
 // It is OFF unless INSPECTOR_ENABLED=true, and it refuses to run with APP_ENV=production unless
 // INSPECTOR_ALLOW_PRODUCTION=true as well. The API at /_strutvane/inspector/api/entries is CLOSED
 // until your app grants access: bind a gate in a provider
-// (app.container.value(InspectorGateToken, permissionGate())) and grant inspector.view, or open it
+// (app.container.value(InspectorGateToken, permissionGate())) and grant inspector.view by name
+// (a role holding '*' also needs 'inspector' in wildcardExclude in config/auth.ts), or open it
 // on your own machine with APP_ENV=local (loopback only).
 //
 // To record exceptions too, add the reporter in bootstrap/app.ts:
@@ -65,11 +66,17 @@ export default defineConfig((env) => ({
  * The migration's source (the same table as `createInspectorTables`, through the schema builder,
  * so `migrate`, rollbacks and drift checks treat it like any other table).
  *
- * The table is created `{ internal: true }`, as the framework creates its own bookkeeping tables
- * (jobs, cache, notifications): `migrate` then lists it under `internal` in
- * `.strutvane/resources.json`, never as an app resource with an API, a screen or a sidebar entry
- * (acceptance run 2026-12-12, J-11). The inspector serves its entries only through its own gated
- * endpoints.
+ * The table is created `{ internal: true, global: true }`, as the framework creates its own
+ * bookkeeping tables (cache, scheduler locks):
+ *
+ * - `internal`: `migrate` lists it under `internal` in `.strutvane/resources.json`, never as an app
+ *   resource with an API, a screen or a sidebar entry (acceptance run 2026-12-12, J-11). The
+ *   inspector serves its entries only through its own gated endpoints.
+ * - `global`: in a teams app the ORM refuses every statement on a table that has neither the
+ *   tenant column nor this flag (`tenant_scope_missing`). The inspector writes from inside team
+ *   requests and prunes from a timer with no team, and its entries cover every tenant on purpose
+ *   (only platform actors may read them), so it is shared bookkeeping, not tenant data. Without the
+ *   flag a teams app recorded nothing and pruning failed every minute (inspector#19).
  *
  * @example
  * await fs.write(MIGRATION_PATH, MIGRATION_SOURCE)
@@ -79,7 +86,8 @@ export const MIGRATION_SOURCE: string = `import { migration } from '@strutvane/f
 // The inspector's table (@strutvane/inspector): redacted entries for requests, queries,
 // exceptions, jobs and notifications. Times are epoch milliseconds. The inspector prunes it itself
 // (retentionHours and maxEntries in config/inspector.ts). Internal: no generated API, screen or
-// sidebar entry; the inspector serves it through its own gated endpoints.
+// sidebar entry; the inspector serves it through its own gated endpoints. Global: shared
+// bookkeeping across every team (only platform actors may read it), so teams apps can use it.
 export default migration({
   up(schema) {
     schema.create('inspector_entries', (t) => {
@@ -94,7 +102,7 @@ export default migration({
       t.index(['created_at'])
       t.index(['type', 'id'])
       t.index(['request_id'])
-    }, { internal: true })
+    }, { internal: true, global: true })
   },
   down(schema) {
     schema.dropIfExists('inspector_entries')
