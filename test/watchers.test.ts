@@ -18,6 +18,11 @@ import {
 import { isTokenLike, maskPath, maskPathsInText, originOf } from '../src/watchers/url.ts'
 
 const redactor = createRedactor({ extraKeys: ['email'] })
+/**
+ * The `QueryEvent` fields framework 0.7 added (RFC-0042 O1: `startedAt`, `connection`). Spread in, so
+ * the fakes type-check on 0.7 and on the 0.5/0.6 dev dependency, whose `QueryEvent` lacks them.
+ */
+const QUERY_07 = { startedAt: 0, connection: 'default' }
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl'
 
 describe('requestEntry', () => {
@@ -103,6 +108,7 @@ describe('queryEntry', () => {
   it('keeps the SQL, never the bindings, and flags slow queries', () => {
     const entry = queryEntry(
       {
+        ...QUERY_07,
         sql: 'SELECT *\n  FROM users WHERE login = ?',
         params: ['victim@example.com'],
         durationMs: 150,
@@ -117,13 +123,14 @@ describe('queryEntry', () => {
     })
     expect(entry?.content).toMatchObject({ bindings: 1, slow: true })
     expect(JSON.stringify(entry)).not.toContain('victim@example.com')
-    const fast = queryEntry({ sql: 'select 1', params: [], durationMs: 1 }, context)
+    const fast = queryEntry({ ...QUERY_07, sql: 'select 1', params: [], durationMs: 1 }, context)
     expect(fast?.status).toBeUndefined()
   })
 
   it('redacts secrets written into SQL literals and cuts long SQL', () => {
     const entry = queryEntry(
       {
+        ...QUERY_07,
         sql: `UPDATE users SET password='hunter2' WHERE token = 'abc' -- ${'x'.repeat(5_000)}`,
         params: [],
         durationMs: 1,
@@ -137,7 +144,12 @@ describe('queryEntry', () => {
   it('skips the inspector’s own table', () => {
     expect(
       queryEntry(
-        { sql: 'INSERT INTO "inspector_entries" VALUES (?)', params: [], durationMs: 1 },
+        {
+          ...QUERY_07,
+          sql: 'INSERT INTO "inspector_entries" VALUES (?)',
+          params: [],
+          durationMs: 1,
+        },
         context,
       ),
     ).toBeUndefined()
@@ -397,7 +409,7 @@ describe('job fields and SQL literals', () => {
     "SELECT 's3cret-literal",
   ])('replaces quoted literals in %s', (text) => {
     const entry = queryEntry(
-      { sql: text, params: [], durationMs: 1 },
+      { ...QUERY_07, sql: text, params: [], durationMs: 1 },
       { requestId: undefined, slowMs: 100, redactor },
     )
     expect(JSON.stringify(entry)).not.toContain('s3cret-literal')
