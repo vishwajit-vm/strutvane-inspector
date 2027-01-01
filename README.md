@@ -13,7 +13,7 @@
 | Package | [`@strutvane/inspector`](https://www.npmjs.com/package/@strutvane/inspector) |
 | Needs | `@strutvane/framework` `^0.5.0 || ^0.6.0` (peer) and a database connection |
 | Docs | https://strutvane-docs.vercel.app/ |
-| License | MIT |
+| License | MIT © Vishwajit Mall |
 
 ## Safe by default
 
@@ -122,3 +122,9 @@ An unknown setting or a wrong type stops the boot with `inspector_invalid_config
 ## What 0.1 does not record yet
 
 Log records, `Mail.send` outside notifications, cache events and model events need framework seams that don't exist yet; see `RFC.md` §8. Request and response bodies are left out on purpose.
+
+## Author
+
+Strutvane is created and maintained by **Vishwajit Mall** — [@vishwajitvm](https://github.com/vishwajitvm) · vishwajitmall50@gmail.com
+
+Trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
